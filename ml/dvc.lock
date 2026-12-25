@@ -1,0 +1,380 @@
+schema: '2.0'
+stages:
+  scan-prepare@brain-tumor:
+    cmd: python -m openhealth_ml.vision prepare brain-tumor
+    deps:
+    - path: openhealth_ml/vision.py
+      hash: md5
+      md5: e0358548cae5a5770ed29a9148739e3d
+      size: 14156
+    params:
+      params.yaml:
+        seed: 42
+        vision.min_lesion_pixels: 20
+        vision.test_patients: 25
+        vision.val_patients: 15
+    outs:
+    - path: data/stacks/brain-tumor
+      hash: md5
+      md5: ae5e452497ce775121f690b03f0a6de4.dir
+      size: 178477635
+      nfiles: 7860
+  scan-train@brain-tumor:
+    cmd: python -m openhealth_ml.vision train brain-tumor
+    deps:
+    - path: data/stacks/brain-tumor
+      hash: md5
+      md5: ae5e452497ce775121f690b03f0a6de4.dir
+      size: 178477635
+      nfiles: 7860
+    params:
+      params.yaml:
+        seed: 42
+        vision:
+          base_model: yolo11s.pt
+          image_size: 256
+          batch: 32
+          epochs: 60
+          patience: 15
+          test_patients: 25
+          val_patients: 15
+          min_lesion_pixels: 20
+    outs:
+    - path: models/brain-tumor/model.onnx
+      hash: md5
+      md5: 60f1e8dff88d898b60249611f0949200
+      size: 37786918
+  scan-evaluate@brain-tumor:
+    cmd: python -m openhealth_ml.vision evaluate brain-tumor
+    deps:
+    - path: ../backend/app/vision
+      hash: md5
+      md5: cf12e84431df0be8bd51a14dbd919df9.dir
+      size: 34109
+      nfiles: 8
+    - path: data/stacks/brain-tumor
+      hash: md5
+      md5: f94ffc763e1c99517522c1b4ebc8aa7e.dir
+      size: 179160276
+      nfiles: 7862
+    - path: models/brain-tumor/model.onnx
+      hash: md5
+      md5: 60f1e8dff88d898b60249611f0949200
+      size: 37786918
+    - path: openhealth_ml/tracking.py
+      hash: md5
+      md5: 4fdbf8583031b5ce92379597524cdbee
+      size: 1678
+    - path: openhealth_ml/vision.py
+      hash: md5
+      md5: 413d7ab8bcf9036ab2d632550779d4e0
+      size: 13088
+    params:
+      params.yaml:
+        drift:
+          bins: 5
+        seed: 42
+    outs:
+    - path: metrics/brain-tumor.json
+      hash: md5
+      md5: cd33f81763aa6cb6ac4b675e7f383c6f
+      size: 153
+    - path: models/brain-tumor/manifest.json
+      hash: md5
+      md5: 4555f10c27b090ec4778b3b824a3a300
+      size: 5768
+    - path: models/brain-tumor/samples
+      hash: md5
+      md5: 3dc36afefe8195ede147e00915874190.dir
+      size: 2986089
+      nfiles: 3
+  ingest@heart-disease:
+    cmd: python -m openhealth_ml.ingest heart-disease
+    deps:
+    - path: ../backend/app/detectors/catalog.py
+      hash: md5
+      md5: 9d5e304ccc1ff78a13427acf85e61d35
+      size: 16864
+    - path: openhealth_ml/datasets.py
+      hash: md5
+      md5: af6966483941beb60b854f86e66b48ac
+      size: 7424
+    - path: openhealth_ml/ingest.py
+      hash: md5
+      md5: fe680f1ae0db05d1edbb18f923b5eab2
+      size: 2807
+    outs:
+    - path: data/processed/heart-disease.csv
+      hash: md5
+      md5: de6b17555f028be428acbd0b06cd9799
+      size: 18535
+  ingest@diabetes:
+    cmd: python -m openhealth_ml.ingest diabetes
+    deps:
+    - path: ../backend/app/detectors/catalog.py
+      hash: md5
+      md5: 9d5e304ccc1ff78a13427acf85e61d35
+      size: 16864
+    - path: openhealth_ml/datasets.py
+      hash: md5
+      md5: af6966483941beb60b854f86e66b48ac
+      size: 7424
+    - path: openhealth_ml/ingest.py
+      hash: md5
+      md5: fe680f1ae0db05d1edbb18f923b5eab2
+      size: 2807
+    outs:
+    - path: data/processed/diabetes.csv
+      hash: md5
+      md5: 1ffb0caf589dab1efde9cb5cdaa856bb
+      size: 30550
+  ingest@breast-cancer:
+    cmd: python -m openhealth_ml.ingest breast-cancer
+    deps:
+    - path: ../backend/app/detectors/catalog.py
+      hash: md5
+      md5: 9d5e304ccc1ff78a13427acf85e61d35
+      size: 16864
+    - path: openhealth_ml/datasets.py
+      hash: md5
+      md5: af6966483941beb60b854f86e66b48ac
+      size: 7424
+    - path: openhealth_ml/ingest.py
+      hash: md5
+      md5: fe680f1ae0db05d1edbb18f923b5eab2
+      size: 2807
+    outs:
+    - path: data/processed/breast-cancer.csv
+      hash: md5
+      md5: f1082420f180a384c7c43b9e74dd95c4
+      size: 92737
+  ingest@liver-disease:
+    cmd: python -m openhealth_ml.ingest liver-disease
+    deps:
+    - path: ../backend/app/detectors/catalog.py
+      hash: md5
+      md5: 9d5e304ccc1ff78a13427acf85e61d35
+      size: 16864
+    - path: openhealth_ml/datasets.py
+      hash: md5
+      md5: af6966483941beb60b854f86e66b48ac
+      size: 7424
+    - path: openhealth_ml/ingest.py
+      hash: md5
+      md5: fe680f1ae0db05d1edbb18f923b5eab2
+      size: 2807
+    outs:
+    - path: data/processed/liver-disease.csv
+      hash: md5
+      md5: 0e7921dafe8b032c596c3980188c4c22
+      size: 21605
+  ingest@parkinsons:
+    cmd: python -m openhealth_ml.ingest parkinsons
+    deps:
+    - path: ../backend/app/detectors/catalog.py
+      hash: md5
+      md5: 9d5e304ccc1ff78a13427acf85e61d35
+      size: 16864
+    - path: openhealth_ml/datasets.py
+      hash: md5
+      md5: af6966483941beb60b854f86e66b48ac
+      size: 7424
+    - path: openhealth_ml/ingest.py
+      hash: md5
+      md5: fe680f1ae0db05d1edbb18f923b5eab2
+      size: 2807
+    outs:
+    - path: data/processed/parkinsons.csv
+      hash: md5
+      md5: b42d280f72b9b4d77e99ce2b16126340
+      size: 14221
+  train@heart-disease:
+    cmd: python -m openhealth_ml.train heart-disease
+    deps:
+    - path: ../backend/app/monitoring/drift.py
+      hash: md5
+      md5: f49bf4a41d3d1ea12686dbafaf563ab2
+      size: 1707
+    - path: data/processed/heart-disease.csv
+      hash: md5
+      md5: de6b17555f028be428acbd0b06cd9799
+      size: 18535
+    - path: openhealth_ml/tracking.py
+      hash: md5
+      md5: ea775d905f760deeda19cfdfe3d30d3b
+      size: 2481
+    - path: openhealth_ml/train.py
+      hash: md5
+      md5: 00d5403e44c86a0ed9a83cc26fe7c672
+      size: 11322
+    params:
+      params.yaml:
+        cv:
+          outer_folds: 5
+          inner_folds: 4
+        drift:
+          bins: 5
+        seed: 42
+        target_sensitivity: 0.9
+    outs:
+    - path: metrics/heart-disease.json
+      hash: md5
+      md5: 7705ee2808209eeb6cfeceb2962a8207
+      size: 118
+    - path: models/heart-disease
+      hash: md5
+      md5: e01f2f294da19eafa8453f8d95556619.dir
+      size: 10998
+      nfiles: 2
+  train@diabetes:
+    cmd: python -m openhealth_ml.train diabetes
+    deps:
+    - path: ../backend/app/monitoring/drift.py
+      hash: md5
+      md5: f49bf4a41d3d1ea12686dbafaf563ab2
+      size: 1707
+    - path: data/processed/diabetes.csv
+      hash: md5
+      md5: 1ffb0caf589dab1efde9cb5cdaa856bb
+      size: 30550
+    - path: openhealth_ml/tracking.py
+      hash: md5
+      md5: ea775d905f760deeda19cfdfe3d30d3b
+      size: 2481
+    - path: openhealth_ml/train.py
+      hash: md5
+      md5: 00d5403e44c86a0ed9a83cc26fe7c672
+      size: 11322
+    params:
+      params.yaml:
+        cv:
+          outer_folds: 5
+          inner_folds: 4
+        drift:
+          bins: 5
+        seed: 42
+        target_sensitivity: 0.9
+    outs:
+    - path: metrics/diabetes.json
+      hash: md5
+      md5: 14329ed133d3b50388f5b69717d7fbb3
+      size: 116
+    - path: models/diabetes
+      hash: md5
+      md5: cd84fbe672339ca5dd55f4b9eaf0d81f.dir
+      size: 1899270
+      nfiles: 2
+  train@breast-cancer:
+    cmd: python -m openhealth_ml.train breast-cancer
+    deps:
+    - path: ../backend/app/monitoring/drift.py
+      hash: md5
+      md5: f49bf4a41d3d1ea12686dbafaf563ab2
+      size: 1707
+    - path: data/processed/breast-cancer.csv
+      hash: md5
+      md5: f1082420f180a384c7c43b9e74dd95c4
+      size: 92737
+    - path: openhealth_ml/tracking.py
+      hash: md5
+      md5: ea775d905f760deeda19cfdfe3d30d3b
+      size: 2481
+    - path: openhealth_ml/train.py
+      hash: md5
+      md5: 00d5403e44c86a0ed9a83cc26fe7c672
+      size: 11322
+    params:
+      params.yaml:
+        cv:
+          outer_folds: 5
+          inner_folds: 4
+        drift:
+          bins: 5
+        seed: 42
+        target_sensitivity: 0.9
+    outs:
+    - path: metrics/breast-cancer.json
+      hash: md5
+      md5: f1c3f5323e6e5acc764d6ab92538085d
+      size: 118
+    - path: models/breast-cancer
+      hash: md5
+      md5: 90aabb34607bf87c9c16c7b1bb4c4355.dir
+      size: 14064
+      nfiles: 2
+  train@liver-disease:
+    cmd: python -m openhealth_ml.train liver-disease
+    deps:
+    - path: ../backend/app/monitoring/drift.py
+      hash: md5
+      md5: f49bf4a41d3d1ea12686dbafaf563ab2
+      size: 1707
+    - path: data/processed/liver-disease.csv
+      hash: md5
+      md5: 0e7921dafe8b032c596c3980188c4c22
+      size: 21605
+    - path: openhealth_ml/tracking.py
+      hash: md5
+      md5: ea775d905f760deeda19cfdfe3d30d3b
+      size: 2481
+    - path: openhealth_ml/train.py
+      hash: md5
+      md5: 00d5403e44c86a0ed9a83cc26fe7c672
+      size: 11322
+    params:
+      params.yaml:
+        cv:
+          outer_folds: 5
+          inner_folds: 4
+        drift:
+          bins: 5
+        seed: 42
+        target_sensitivity: 0.9
+    outs:
+    - path: metrics/liver-disease.json
+      hash: md5
+      md5: 474e3df3aec1f183525dad605576ba6b
+      size: 118
+    - path: models/liver-disease
+      hash: md5
+      md5: 0b28ca10a4536950e42cc677f0a3160e.dir
+      size: 10672
+      nfiles: 2
+  train@parkinsons:
+    cmd: python -m openhealth_ml.train parkinsons
+    deps:
+    - path: ../backend/app/monitoring/drift.py
+      hash: md5
+      md5: f49bf4a41d3d1ea12686dbafaf563ab2
+      size: 1707
+    - path: data/processed/parkinsons.csv
+      hash: md5
+      md5: b42d280f72b9b4d77e99ce2b16126340
+      size: 14221
+    - path: openhealth_ml/tracking.py
+      hash: md5
+      md5: ea775d905f760deeda19cfdfe3d30d3b
+      size: 2481
+    - path: openhealth_ml/train.py
+      hash: md5
+      md5: 00d5403e44c86a0ed9a83cc26fe7c672
+      size: 11322
+    params:
+      params.yaml:
+        cv:
+          outer_folds: 5
+          inner_folds: 4
+        drift:
+          bins: 5
+        seed: 42
+        target_sensitivity: 0.9
+    outs:
+    - path: metrics/parkinsons.json
+      hash: md5
+      md5: a55d01d650a964033e64c90adb498198
+      size: 115
+    - path: models/parkinsons
+      hash: md5
+      md5: 6c2378637de4addcaaae17f4eb1010cf.dir
+      size: 417725
+      nfiles: 2

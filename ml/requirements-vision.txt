@@ -1,0 +1,8 @@
+# Adds what the scan detectors need. Serving uses only the exported ONNX file.
+-r requirements.txt
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch
+torchvision
+ultralytics>=8.3,<9
+onnx
+onnxslim

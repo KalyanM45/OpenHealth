@@ -1,0 +1,8 @@
+{
+  "sensitivity": 0.89,
+  "specificity": 0.9783,
+  "patients_found": 0.96,
+  "mean_iou": 0.7499,
+  "located": 0.7987,
+  "false_tracks_per_scan": 0.36
+}

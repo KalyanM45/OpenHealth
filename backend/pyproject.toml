@@ -1,0 +1,28 @@
+[project]
+name = "openhealth-api"
+version = "1.0.0"
+description = "OpenHealth multi-disease detection API"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 135
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "ASYNC", "RUF"]
+ignore = ["S101", "B008", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "BLE"]
+# Word lists and food tables read better on long lines; the script only opens the official sources named in it.
+"scripts/**" = ["E501", "S310", "S314"]
+"app/tools/**" = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q --cov=app --cov-report=term-missing:skip-covered"
+
+[tool.coverage.run]
+omit = ["app/insights/gemini.py"]

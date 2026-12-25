@@ -1,0 +1,7 @@
+# Training environment for the clinical models, plus experiment tracking and pipeline tools.
+-r ../backend/requirements.txt
+mlflow>=2.19,<4
+dvc>=3.58,<4
+pyyaml>=6,<7
+pytest==8.3.4
+ruff==0.8.3

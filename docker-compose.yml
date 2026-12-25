@@ -1,0 +1,35 @@
+services:
+  api:
+    build: ./backend
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      OPENHEALTH_ENVIRONMENT: ${OPENHEALTH_ENVIRONMENT:-production}
+      OPENHEALTH_CORS_ORIGINS: '["http://localhost:8080"]'
+    volumes:
+      - ./Artifacts/registry:/registry:ro
+      - data:/data
+    restart: unless-stopped
+
+  # There are no user accounts, so everything is reachable from this computer only.
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # docker compose --profile monitoring up
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring:/etc/prometheus:ro
+
+volumes:
+  data:

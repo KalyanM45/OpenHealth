@@ -1,0 +1,7 @@
+{
+  "roc_auc": 0.8289,
+  "sensitivity": 0.8918,
+  "specificity": 0.56,
+  "brier": 0.1595,
+  "brier_skill": 0.2979
+}

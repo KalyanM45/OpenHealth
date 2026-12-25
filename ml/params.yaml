@@ -1,0 +1,38 @@
+# Everything that changes a model lives here; `dvc repro` retrains only what a change affects.
+seed: 42
+
+cv:
+  outer_folds: 5     # estimates performance
+  inner_folds: 4     # picks the algorithm and the decision threshold
+
+# Lowest out-of-fold sensitivity the decision threshold may give up on. Screening favours missing fewer cases.
+target_sensitivity: 0.90
+
+# A model is only promoted to serving when its nested cross-validation estimates clear every gate.
+gates:
+  min_roc_auc: 0.70
+  min_sensitivity: 0.80
+  min_specificity: 0.30
+  min_brier_skill: 0.0       # must beat always predicting the base rate
+
+max_drop_vs_served: 0.02     # in ROC AUC, or box overlap for scans
+
+drift:
+  bins: 5
+
+vision:
+  base_model: yolo11s.pt
+  image_size: 256
+  batch: 32
+  epochs: 60
+  patience: 15
+  test_patients: 25
+  val_patients: 15
+  min_lesion_pixels: 20
+
+vision_gates:
+  min_patients_found: 0.85
+  min_sensitivity: 0.75      # share of tumour slices that are marked
+  min_specificity: 0.85      # share of clear slices left unmarked
+  min_mean_iou: 0.55
+  max_false_tracks_per_scan: 1.0

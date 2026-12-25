@@ -1,0 +1,84 @@
+# dvc repro              rebuild whatever a change affects
+# dvc metrics diff       compare with the last commit
+vars:
+  - clinical: [heart-disease, diabetes, breast-cancer, liver-disease, parkinsons]
+  - stacks: [brain-tumor]
+
+stages:
+  ingest:
+    foreach: ${clinical}
+    do:
+      cmd: python -m openhealth_ml.ingest ${item}
+      deps:
+        - openhealth_ml/ingest.py
+        - openhealth_ml/datasets.py
+        - ../backend/app/detectors/catalog.py
+      outs:
+        - data/processed/${item}.csv
+
+  train:
+    foreach: ${clinical}
+    do:
+      cmd: python -m openhealth_ml.train ${item}
+      deps:
+        - openhealth_ml/train.py
+        - openhealth_ml/tracking.py
+        - ../backend/app/monitoring/drift.py
+        - data/processed/${item}.csv
+      params:
+        - seed
+        - cv
+        - target_sensitivity
+        - drift
+      outs:
+        - models/${item}
+      metrics:
+        - metrics/${item}.json:
+            cache: false
+
+  scan-prepare:
+    foreach: ${stacks}
+    do:
+      cmd: python -m openhealth_ml.vision prepare ${item}
+      deps:
+        - openhealth_ml/vision.py
+      params:
+        - seed
+        - vision.test_patients
+        - vision.val_patients
+        - vision.min_lesion_pixels
+      outs:
+        - data/stacks/${item}
+
+  # Needs a GPU to finish in minutes rather than hours.
+  scan-train:
+    foreach: ${stacks}
+    do:
+      cmd: python -m openhealth_ml.vision train ${item}
+      deps:
+        - data/stacks/${item}
+      params:
+        - seed
+        - vision
+      outs:
+        - models/${item}/model.onnx
+
+  scan-evaluate:
+    foreach: ${stacks}
+    do:
+      cmd: python -m openhealth_ml.vision evaluate ${item}
+      deps:
+        - models/${item}/model.onnx
+        - data/stacks/${item}
+        - openhealth_ml/vision.py
+        - openhealth_ml/tracking.py
+        - ../backend/app/vision
+      params:
+        - seed
+        - drift
+      outs:
+        - models/${item}/manifest.json
+        - models/${item}/samples
+      metrics:
+        - metrics/${item}.json:
+            cache: false

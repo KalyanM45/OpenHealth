@@ -1,0 +1,8 @@
+.venv/
+data/
+models/
+*.pt
+mlflow.db
+mlruns/
+mlartifacts/
+logs/

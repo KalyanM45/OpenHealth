@@ -1,0 +1,4 @@
+# DVC compares files byte for byte, so line endings must not depend on the operating system.
+* text=auto eol=lf
+*.glb binary
+*.gz binary

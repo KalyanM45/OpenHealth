@@ -1,0 +1,23 @@
+groups:
+  - name: openhealth
+    rules:
+      - alert: ModelInputDrift
+        expr: openhealth_feature_drift_psi > 0.25
+        for: 1h
+        annotations:
+          summary: "{{ $labels.disease }}: inputs no longer look like the training data"
+      - alert: AnalysesFailing
+        expr: sum(rate(openhealth_analyses_total{outcome="failed"}[15m])) / sum(rate(openhealth_analyses_total[15m])) > 0.05
+        for: 10m
+        annotations:
+          summary: "More than 5% of analyses are failing"
+      - alert: QueueBacklog
+        expr: openhealth_queue_depth > 50
+        for: 5m
+        annotations:
+          summary: "{{ $value }} analyses are waiting for a worker"
+      - alert: ApiDown
+        expr: up{job="openhealth"} == 0
+        for: 2m
+        annotations:
+          summary: "The API is not answering"

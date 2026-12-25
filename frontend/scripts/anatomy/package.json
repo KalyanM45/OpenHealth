@@ -1,0 +1,14 @@
+{
+  "name": "openhealth-anatomy",
+  "private": true,
+  "type": "module",
+  "description": "Builds public/anatomy/*.glb from the Human Reference Atlas",
+  "dependencies": {
+    "@gltf-transform/core": "^4.1.0",
+    "@gltf-transform/extensions": "^4.1.0",
+    "@gltf-transform/functions": "^4.1.0",
+    "meshoptimizer": "^0.22.0",
+    "three": "^0.171.0",
+    "three-mesh-bvh": "^0.9.18"
+  }
+}
