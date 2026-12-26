@@ -1,0 +1,3 @@
+# Python packages are listed per part of the project:
+#   backend/requirements.txt   the server
+#   ml/requirements.txt        training
