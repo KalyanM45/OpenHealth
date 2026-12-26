@@ -30,6 +30,102 @@ vision:
   val_patients: 15
   min_lesion_pixels: 20
 
+# Where a scan needs something else than the settings above.
+vision_for:
+  multiple-sclerosis: {image_size: 384, batch: 14, test_patients: 12, val_patients: 8, min_lesion_pixels: 12}
+  liver-tumour: {image_size: 512, batch: 8, epochs: 40, patience: 10, test_patients: 24, val_patients: 14, min_lesion_pixels: 30}
+  kidney-tumour: {image_size: 416, batch: 12, epochs: 40, patience: 10, test_patients: 40, val_patients: 24, min_lesion_pixels: 80}
+  covid-ct: {image_size: 416, batch: 12, test_patients: 24, val_patients: 16, min_lesion_pixels: 60}
+  brain-bleed: {image_size: 416, batch: 12, test_patients: 24, val_patients: 16, min_lesion_pixels: 60}
+
+# Detectors learned from separate images. Sizes fit a 4 GB graphics card.
+images:
+  bowel-polyp: {base_model: yolo11s.pt, image_size: 320, batch: 16, epochs: 80, patience: 20}
+  dental: {base_model: yolo11s.pt, image_size: 768, batch: 5, epochs: 90, patience: 25}
+  fracture: {base_model: yolo11s.pt, image_size: 512, batch: 10, epochs: 45, patience: 12}
+  breast-lump: {base_model: yolo11s.pt, image_size: 416, batch: 12, epochs: 80, patience: 20}
+
+# How long to search. On the knee X-rays all four approaches ended within 0.006 ROC AUC of each other, so later models try two.
+photo_search:
+  default: {approaches_tried: 2, trials: 3}
+  knee-arthritis: {approaches_tried: 4, trials: 5}
+  malaria: {approaches_tried: 4, trials: 5}
+  pneumonia: {approaches_tried: 4, trials: 5}
+  skin: {approaches_tried: 2, trials: 5}
+
+image_gates:
+  bowel-polyp:
+    min_sensitivity: 0.80    # share of polyps marked in the right place
+    min_specificity: 0.85    # share of normal frames left unmarked
+    min_mean_iou: 0.55
+    min_videos_found: 0.75
+  breast-lump:
+    min_sensitivity: 0.75
+    min_specificity: 0.75
+    min_mean_iou: 0.55
+    min_malignant_caught: 0.80
+
+  # Set before any of these models was trained.
+  arrhythmia: {min_roc_auc: 0.90, min_sensitivity: 0.80, min_specificity: 0.85, min_brier_skill: 0.20, min_stretch_sensitivity: 0.80, min_stretch_specificity: 0.60}
+  epilepsy: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.80, min_brier_skill: 0.30, min_stretch_sensitivity: 0.85, min_stretch_specificity: 0.80}
+  multiple-sclerosis:          # many small spots per person, so more false ones are allowed
+    min_patients_found: 0.90
+    min_sensitivity: 0.65
+    min_specificity: 0.70
+    min_mean_iou: 0.50
+    max_false_tracks_per_scan: 3.0
+  liver-tumour:                # set before training, like the two below
+    min_patients_found: 0.80
+    min_sensitivity: 0.60
+    min_specificity: 0.80
+    min_mean_iou: 0.50
+    max_false_tracks_per_scan: 3.0
+  kidney-tumour:
+    min_patients_found: 0.85
+    min_sensitivity: 0.65
+    min_specificity: 0.80
+    min_mean_iou: 0.55
+    max_false_tracks_per_scan: 2.0
+  covid-ct:
+    min_patients_found: 0.80
+    min_sensitivity: 0.60
+    min_specificity: 0.75
+    min_mean_iou: 0.45
+    min_healthy_left_clear: 0.60
+    max_false_tracks_per_scan: 3.0
+  brain-bleed:
+    min_patients_found: 0.75
+    min_sensitivity: 0.60
+    min_specificity: 0.85
+    min_mean_iou: 0.50
+    min_healthy_left_clear: 0.60
+    max_false_tracks_per_scan: 1.0
+  pneumonia: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.70, min_brier_skill: 0.20}
+  malaria: {min_roc_auc: 0.95, min_sensitivity: 0.85, min_specificity: 0.90, min_brier_skill: 0.50}
+  skin: {min_roc_auc: 0.85, min_sensitivity: 0.80, min_specificity: 0.65, min_brier_skill: 0.20}
+  knee-arthritis: {min_roc_auc: 0.85, min_sensitivity: 0.80, min_specificity: 0.60, min_brier_skill: 0.20}
+  retina: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.75, min_brier_skill: 0.40}
+  leukaemia: {min_roc_auc: 0.85, min_sensitivity: 0.80, min_specificity: 0.60, min_brier_skill: 0.20}
+  mpox: {min_roc_auc: 0.80, min_sensitivity: 0.80, min_specificity: 0.50, min_brier_skill: 0.10}
+  foot-ulcer: {min_roc_auc: 0.95, min_sensitivity: 0.90, min_specificity: 0.85, min_brier_skill: 0.50}
+  sickle-cell: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.70, min_brier_skill: 0.20}
+  ear-infection: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.75, min_brier_skill: 0.30}
+  sore-throat: {min_roc_auc: 0.80, min_sensitivity: 0.80, min_specificity: 0.55, min_brier_skill: 0.10}
+  cervical: {min_roc_auc: 0.95, min_sensitivity: 0.85, min_specificity: 0.85, min_brier_skill: 0.50}
+  thyroid-nodule: {min_roc_auc: 0.80, min_sensitivity: 0.85, min_specificity: 0.45, min_brier_skill: 0.10}
+  tuberculosis: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.70, min_brier_skill: 0.30}
+  kidney-stone: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.70, min_brier_skill: 0.30}
+  dental:
+    min_sensitivity: 0.75    # share of teeth with a problem marked in the right place
+    min_specificity: 0.60    # share of healthy jaws left unmarked
+    min_mean_iou: 0.50
+  anaemia: {min_roc_auc: 0.80, min_sensitivity: 0.80, min_specificity: 0.50, min_brier_skill: 0.10}
+  fracture:
+    min_sensitivity: 0.70    # share of breaks marked in the right place
+    min_specificity: 0.75    # share of unbroken bones left unmarked
+    min_mean_iou: 0.45       # breaks are thin lines, and doctors draw their boxes differently
+  nails: {min_roc_auc: 0.90, min_sensitivity: 0.85, min_specificity: 0.70, min_brier_skill: 0.20}
+
 vision_gates:
   min_patients_found: 0.85
   min_sensitivity: 0.75      # share of tumour slices that are marked

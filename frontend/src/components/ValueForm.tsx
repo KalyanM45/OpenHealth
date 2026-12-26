@@ -1,15 +1,19 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { FieldError } from "../api/client";
 import type { Condition, FeatureField } from "../api/types";
+import { visit } from "../utils/visit";
+import { Swap } from "./ui";
 
 type Values = Record<string, string>;
+
+const EMPTY = "Enter a value";
 
 export function validate(fields: FeatureField[], values: Values): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const f of fields) {
     const raw = (values[f.name] ?? "").trim();
     const n = Number(raw);
-    if (raw === "") errors[f.name] = "Enter a value";
+    if (raw === "") errors[f.name] = EMPTY;
     else if (!Number.isFinite(n)) errors[f.name] = "Enter a number";
     else if (f.min !== null && n < f.min) errors[f.name] = `Must be ${f.min} or more`;
     else if (f.max !== null && n > f.max) errors[f.name] = `Must be ${f.max} or less`;
@@ -26,7 +30,27 @@ function scaleFor(f: FeatureField, typical?: [number, number]): [number, number]
   return [Math.max(low, typical[0] - room), Math.min(high, typical[1] + room)];
 }
 
-function Gauge({ field: f, typical, value, error, onChange }: {
+/** What a value is and where to find it. */
+function Help({ field: f }: { field: FeatureField }) {
+  const [open, setOpen] = useState(false);
+  if (!f.help) return null;
+  return (
+    <>
+      <button type="button" className="what" aria-expanded={open} aria-label={`What is ${f.label}?`} onClick={() => setOpen(!open)}>
+        ?
+      </button>
+      {open && <span className="field-help">{f.help}</span>}
+    </>
+  );
+}
+
+function Gauge({
+  field: f,
+  typical,
+  value,
+  error,
+  onChange,
+}: {
   field: FeatureField;
   typical?: [number, number];
   value: string;
@@ -38,10 +62,10 @@ function Gauge({ field: f, typical, value, error, onChange }: {
   const at = (v: number) => `${Math.min(100, Math.max(0, ((v - low) / (high - low)) * 100))}%`;
   return (
     <div className={`gauge${error ? " invalid" : ""}`}>
-      <label htmlFor={id}>
-        {f.label}
-        {f.unit && <span> {f.unit}</span>}
-      </label>
+      <span className="gauge-name">
+        <label htmlFor={id}>{f.label}</label>
+        <Help field={f} />
+      </span>
       <div className="gauge-line">
         {typical && <i style={{ left: at(typical[0]), right: `calc(100% - ${at(typical[1])})` }} />}
         <input
@@ -64,11 +88,12 @@ function Gauge({ field: f, typical, value, error, onChange }: {
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-invalid={!!error}
-        aria-describedby={error || f.help ? `${id}-note` : undefined}
+        aria-describedby={error ? `${id}-note` : undefined}
       />
-      {(error || f.help) && (
-        <p id={`${id}-note`} className={error ? "gauge-error" : "gauge-help"}>
-          {error ?? f.help}
+      <span className="unit">{f.unit}</span>
+      {error && (
+        <p id={`${id}-note`} className={error === EMPTY ? "sr-only" : "gauge-error"}>
+          {error}
         </p>
       )}
     </div>
@@ -78,16 +103,24 @@ function Gauge({ field: f, typical, value, error, onChange }: {
 function Choice({ field: f, value, error, onChange }: { field: FeatureField; value: string; error?: string; onChange: (value: string) => void }) {
   return (
     <fieldset className={`choice${error ? " invalid" : ""}`}>
-      <legend>{f.label}</legend>
+      <legend>
+        {f.label} <Help field={f} />
+      </legend>
       <div>
         {f.options!.map((o, i) => (
           <label key={o.value}>
-            <input id={i === 0 ? `f-${f.name}` : undefined} type="radio" name={f.name} checked={value === String(o.value)} onChange={() => onChange(String(o.value))} />
+            <input
+              id={i === 0 ? `f-${f.name}` : undefined}
+              type="radio"
+              name={f.name}
+              checked={value === String(o.value)}
+              onChange={() => onChange(String(o.value))}
+            />
             <span>{o.label}</span>
           </label>
         ))}
       </div>
-      {error && <p className="gauge-error">Choose one</p>}
+      {error && <p className="sr-only">Choose one</p>}
     </fieldset>
   );
 }
@@ -99,9 +132,13 @@ interface Props {
   onSubmit: (values: Record<string, number>) => void;
 }
 
+const example = (fields: FeatureField[]): Values => Object.fromEntries(fields.map((f) => [f.name, String(f.default)]));
+const blank = (fields: FeatureField[]): Values => Object.fromEntries(fields.map((f) => [f.name, ""]));
+
 export function ValueForm({ condition, busy, serverErrors, onSubmit }: Props) {
   const fields = condition.features;
-  const [values, setValues] = useState<Values>(() => Object.fromEntries(fields.map((f) => [f.name, ""])));
+  const [values, setValues] = useState<Values>(() => (visit.get(`values ${condition.id}`) as Values | undefined) ?? blank(fields));
+  useEffect(() => void visit.set(`values ${condition.id}`, values), [condition.id, values]);
   const [touched, setTouched] = useState<Record<string, string>>({});
   const errors: Record<string, string> = { ...Object.fromEntries(serverErrors.map((e) => [e.field, e.message])), ...touched };
 
@@ -113,10 +150,15 @@ export function ValueForm({ condition, busy, serverErrors, onSubmit }: Props) {
     setTouched((t) => Object.fromEntries(Object.entries(t).filter(([k]) => k !== name)));
   };
 
-  const fillExample = () => {
-    setValues(Object.fromEntries(fields.map((f) => [f.name, String(f.default)])));
+  const start = (from: Values) => {
+    setValues(from);
     setTouched({});
   };
+  /** What was there before Clear, so that one wrong click does not cost a whole form. */
+  const [cleared, setCleared] = useState<Values>();
+  const empty = Object.values(values).every((v) => v === "");
+
+  const missing = Object.values(errors).filter((e) => e === EMPTY).length;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -129,12 +171,28 @@ export function ValueForm({ condition, busy, serverErrors, onSubmit }: Props) {
 
   return (
     <form className="values" onSubmit={submit} noValidate>
-      <p className="values-key">
-        <i aria-hidden="true" /> Typical range.{" "}
-        <button type="button" className="link" onClick={fillExample}>
-          Fill in an example
-        </button>
-      </p>
+      <div className="values-top">
+        <span>
+          <button
+            type="button"
+            className="link spaced"
+            onClick={() => {
+              setCleared(empty ? undefined : values);
+              start(empty ? example(fields) : blank(fields));
+            }}
+          >
+            {empty ? "Try an example" : "Clear"}
+          </button>
+          {empty && cleared && (
+            <button type="button" className="link" onClick={() => start(cleared)}>
+              Undo
+            </button>
+          )}
+        </span>
+        <span className="values-key">
+          <i aria-hidden="true" /> typical
+        </span>
+      </div>
       {[...groups].map(([group, members]) => (
         <section key={group}>
           <h2>{group}</h2>
@@ -147,9 +205,16 @@ export function ValueForm({ condition, busy, serverErrors, onSubmit }: Props) {
           )}
         </section>
       ))}
-      <button type="submit" className="button" disabled={busy}>
-        {busy ? "Checking" : "Check these values"}
-      </button>
+      <div className="values-go">
+        <button type="submit" className="button" disabled={busy}>
+          <Swap on={busy}>{["Check", "Checking…"]}</Swap>
+        </button>
+        {missing > 0 && (
+          <span role="status">
+            {missing} {missing === 1 ? "value is" : "values are"} missing
+          </span>
+        )}
+      </div>
     </form>
   );
 }

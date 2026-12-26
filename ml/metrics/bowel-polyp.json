@@ -1,0 +1,7 @@
+{
+  "sensitivity": 0.92,
+  "specificity": 0.967,
+  "mean_iou": 0.8254,
+  "false_boxes_per_image": 0.0584,
+  "videos_found": 1.0
+}

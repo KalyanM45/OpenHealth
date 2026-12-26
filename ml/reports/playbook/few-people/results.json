@@ -1,0 +1,506 @@
+[
+ {
+  "dataset": "diabetes",
+  "model": "logistic_regression",
+  "size": 40,
+  "roc_auc": 0.7828
+ },
+ {
+  "dataset": "diabetes",
+  "model": "logistic_regression",
+  "size": 80,
+  "roc_auc": 0.8001
+ },
+ {
+  "dataset": "diabetes",
+  "model": "logistic_regression",
+  "size": 160,
+  "roc_auc": 0.8198
+ },
+ {
+  "dataset": "diabetes",
+  "model": "logistic_regression",
+  "size": 320,
+  "roc_auc": 0.8312
+ },
+ {
+  "dataset": "diabetes",
+  "model": "logistic_regression",
+  "size": 614,
+  "roc_auc": 0.8324
+ },
+ {
+  "dataset": "diabetes",
+  "model": "random_forest",
+  "size": 40,
+  "roc_auc": 0.7864
+ },
+ {
+  "dataset": "diabetes",
+  "model": "random_forest",
+  "size": 80,
+  "roc_auc": 0.7941
+ },
+ {
+  "dataset": "diabetes",
+  "model": "random_forest",
+  "size": 160,
+  "roc_auc": 0.8117
+ },
+ {
+  "dataset": "diabetes",
+  "model": "random_forest",
+  "size": 320,
+  "roc_auc": 0.8272
+ },
+ {
+  "dataset": "diabetes",
+  "model": "random_forest",
+  "size": 614,
+  "roc_auc": 0.8323
+ },
+ {
+  "dataset": "diabetes",
+  "model": "gradient_boosting",
+  "size": 40,
+  "roc_auc": 0.7237
+ },
+ {
+  "dataset": "diabetes",
+  "model": "gradient_boosting",
+  "size": 80,
+  "roc_auc": 0.771
+ },
+ {
+  "dataset": "diabetes",
+  "model": "gradient_boosting",
+  "size": 160,
+  "roc_auc": 0.7934
+ },
+ {
+  "dataset": "diabetes",
+  "model": "gradient_boosting",
+  "size": 320,
+  "roc_auc": 0.8159
+ },
+ {
+  "dataset": "diabetes",
+  "model": "gradient_boosting",
+  "size": 614,
+  "roc_auc": 0.8267
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "logistic_regression",
+  "size": 40,
+  "roc_auc": 0.983
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "logistic_regression",
+  "size": 80,
+  "roc_auc": 0.9878
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "logistic_regression",
+  "size": 160,
+  "roc_auc": 0.9899
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "logistic_regression",
+  "size": 320,
+  "roc_auc": 0.9927
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "logistic_regression",
+  "size": 455,
+  "roc_auc": 0.9943
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "random_forest",
+  "size": 40,
+  "roc_auc": 0.9786
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "random_forest",
+  "size": 80,
+  "roc_auc": 0.9843
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "random_forest",
+  "size": 160,
+  "roc_auc": 0.9882
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "random_forest",
+  "size": 320,
+  "roc_auc": 0.9914
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "random_forest",
+  "size": 455,
+  "roc_auc": 0.9925
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "gradient_boosting",
+  "size": 40,
+  "roc_auc": 0.957
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "gradient_boosting",
+  "size": 80,
+  "roc_auc": 0.9711
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "gradient_boosting",
+  "size": 160,
+  "roc_auc": 0.9833
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "gradient_boosting",
+  "size": 320,
+  "roc_auc": 0.9902
+ },
+ {
+  "dataset": "breast-cancer",
+  "model": "gradient_boosting",
+  "size": 455,
+  "roc_auc": 0.9921
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "logistic_regression",
+  "size": 40,
+  "roc_auc": 0.6608
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "logistic_regression",
+  "size": 80,
+  "roc_auc": 0.7239
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "logistic_regression",
+  "size": 160,
+  "roc_auc": 0.7282
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "logistic_regression",
+  "size": 320,
+  "roc_auc": 0.7441
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "logistic_regression",
+  "size": 456,
+  "roc_auc": 0.7512
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "random_forest",
+  "size": 40,
+  "roc_auc": 0.6957
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "random_forest",
+  "size": 80,
+  "roc_auc": 0.7161
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "random_forest",
+  "size": 160,
+  "roc_auc": 0.7144
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "random_forest",
+  "size": 320,
+  "roc_auc": 0.7214
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "random_forest",
+  "size": 456,
+  "roc_auc": 0.7267
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "gradient_boosting",
+  "size": 40,
+  "roc_auc": 0.6719
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "gradient_boosting",
+  "size": 80,
+  "roc_auc": 0.6779
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "gradient_boosting",
+  "size": 160,
+  "roc_auc": 0.6987
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "gradient_boosting",
+  "size": 320,
+  "roc_auc": 0.7143
+ },
+ {
+  "dataset": "liver-disease",
+  "model": "gradient_boosting",
+  "size": 456,
+  "roc_auc": 0.7223
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "logistic_regression",
+  "size": 40,
+  "roc_auc": 0.8971
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "logistic_regression",
+  "size": 80,
+  "roc_auc": 0.918
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "logistic_regression",
+  "size": 160,
+  "roc_auc": 0.9435
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "logistic_regression",
+  "size": 320,
+  "roc_auc": 0.9633
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "logistic_regression",
+  "size": 486,
+  "roc_auc": 0.9713
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "random_forest",
+  "size": 40,
+  "roc_auc": 0.9468
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "random_forest",
+  "size": 80,
+  "roc_auc": 0.971
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "random_forest",
+  "size": 160,
+  "roc_auc": 0.9796
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "random_forest",
+  "size": 320,
+  "roc_auc": 0.9789
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "random_forest",
+  "size": 486,
+  "roc_auc": 0.9814
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "gradient_boosting",
+  "size": 40,
+  "roc_auc": 0.8405
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "gradient_boosting",
+  "size": 80,
+  "roc_auc": 0.9548
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "gradient_boosting",
+  "size": 160,
+  "roc_auc": 0.9756
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "gradient_boosting",
+  "size": 320,
+  "roc_auc": 0.981
+ },
+ {
+  "dataset": "hepatitis-c",
+  "model": "gradient_boosting",
+  "size": 486,
+  "roc_auc": 0.9899
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 40,
+  "roc_auc": 0.9028
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 80,
+  "roc_auc": 0.9301
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 160,
+  "roc_auc": 0.9378
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 320,
+  "roc_auc": 0.9314
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 640,
+  "roc_auc": 0.9503
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 1280,
+  "roc_auc": 0.9703
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 2560,
+  "roc_auc": 0.9769
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "logistic_regression",
+  "size": 2948,
+  "roc_auc": 0.9796
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 40,
+  "roc_auc": 0.946
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 80,
+  "roc_auc": 0.9854
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 160,
+  "roc_auc": 0.9891
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 320,
+  "roc_auc": 0.9938
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 640,
+  "roc_auc": 0.9957
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 1280,
+  "roc_auc": 0.9973
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 2560,
+  "roc_auc": 0.9986
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "random_forest",
+  "size": 2948,
+  "roc_auc": 0.9991
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 40,
+  "roc_auc": 0.4982
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 80,
+  "roc_auc": 0.9049
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 160,
+  "roc_auc": 0.9808
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 320,
+  "roc_auc": 0.9919
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 640,
+  "roc_auc": 0.9934
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 1280,
+  "roc_auc": 0.9952
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 2560,
+  "roc_auc": 0.9973
+ },
+ {
+  "dataset": "thyroid-function",
+  "model": "gradient_boosting",
+  "size": 2948,
+  "roc_auc": 0.9975
+ }
+]

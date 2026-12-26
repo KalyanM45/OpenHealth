@@ -2,6 +2,8 @@
  * First-aid steps, bundled with the app so they open even when the server does not answer.
  *
  * Based on current Resuscitation Council, Red Cross, NHS and WHO public guidance. Keep each step to one action.
+ * Baby and child steps follow the 2025 guidelines of Resuscitation Council UK and the American Heart Association: thumbs or the
+ * heel of one hand, no longer two fingers.
  * Ids are also used by backend/app/tools/ask.py.
  */
 export interface Guide {
@@ -14,12 +16,50 @@ export interface Guide {
   callIf?: string;
   steps: string[];
   never?: string[];
+  /** Other steps for a baby or child. They replace the ones above, so that nobody reads the wrong ones first. */
+  young?: { name: string; signs?: string; steps: string[]; never?: string[] };
+  /** What to do once the danger is over. */
+  after?: string[];
   also?: { title: string; steps: string[] }[];
   /** Compressions need a rhythm. */
   beat?: boolean;
-  organ: string;
   words?: string;
 }
+
+/** The ones where seconds count, first on the page. */
+export const URGENT = ["cpr", "choking", "bleeding", "heart-attack", "stroke"];
+
+const PLAIN = new Set(
+  "a an and are at has he her his i in is it my not of on or our she someone somebody something the their them they to was we with can cannot can't cant won't wont very much help please got get having from".split(
+    " ",
+  ),
+);
+
+/** "burned", "burning" and "burns" are one word. */
+const root = (word: string) => (word.length > 4 ? word.replace(/(ing|ed|es|s|e)$/, "") : word);
+const roots = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .split(/[^a-z']+/)
+    .filter((w) => w && !PLAIN.has(w))
+    .map(root);
+
+/** Guides that fit everyday words, best first: "hot oil", "hit his head", "can't breathe". */
+export function guidesFor(text: string): Guide[] {
+  const asked = [...new Set(roots(text))];
+  if (!asked.length) return [];
+  const score = (g: Guide) => {
+    const [name, words, signs] = [g.name, g.words ?? "", g.signs].map(roots);
+    const has = (list: string[], word: string) => list.some((w) => w === word || (word.length > 2 && w.startsWith(word)));
+    return asked.reduce((sum, word) => sum + (has(name, word) ? 4 : has(words, word) ? 3 : word.length > 3 && has(signs, word) ? 1 : 0), 0);
+  };
+  const found = GUIDES.map((g) => ({ g, points: score(g) })).filter((f) => f.points > 0);
+  return found.sort((a, b) => b.points - a.points).map((f) => f.g);
+}
+
+/** The address of a guide, with the steps for babies open when a baby was mentioned. */
+export const aidPath = (g: Guide, asked = "") => `/first-aid/${g.id}${g.young && /\b(baby|babies|infant|newborn|toddler)\b/i.test(asked) ? "?young" : ""}`;
 
 export const GUIDES: Guide[] = [
   {
@@ -27,8 +67,7 @@ export const GUIDES: Guide[] = [
     name: "Not breathing (CPR)",
     signs: "Does not respond, and is not breathing or only gasping.",
     call: "now",
-    organ: "Heart",
-    words: "cardiac arrest collapsed unconscious stopped heart",
+    words: "cardiac arrest collapsed unconscious stopped heart breathing breathe breath pulse lifeless baby child",
     beat: true,
     steps: [
       "Call for an ambulance on speaker. Send someone for a defibrillator (AED).",
@@ -39,16 +78,18 @@ export const GUIDES: Guide[] = [
       "When the defibrillator arrives, switch it on and do what it says.",
       "Do not stop until they breathe normally, help takes over, or you cannot go on. Swap every 2 minutes if you can.",
     ],
-    also: [
-      {
-        title: "For a child or baby",
-        steps: [
-          "Give 5 rescue breaths first.",
-          "Push down a third of the depth of the chest: one hand for a child, two fingers or two thumbs for a baby.",
-          "Carry on with 30 pushes to 2 breaths. If you are alone, do this for 1 minute before you call.",
-        ],
-      },
-    ],
+    young: {
+      name: "Child or baby",
+      steps: [
+        "Call for an ambulance on speaker. Send someone for a defibrillator (AED).",
+        "Lay them flat on something firm. Lift the chin and tilt a child's head back a little. Keep a baby's head level.",
+        "Give 5 rescue breaths, one second each. With a baby, cover the mouth and nose with your mouth.",
+        "Push the centre of the chest down by a third of its depth, 100 to 120 times a minute. Child: one or two hands. Baby: both thumbs, with your hands round the chest.",
+        "After every 30 pushes, give 2 breaths. If you cannot give breaths, just keep pushing.",
+        "When the defibrillator arrives, switch it on and do what it says.",
+        "Do not stop until they breathe normally, help takes over, or you cannot go on.",
+      ],
+    },
   },
   {
     id: "choking",
@@ -56,8 +97,7 @@ export const GUIDES: Guide[] = [
     signs: "Cannot speak, cough or breathe. May hold their throat or turn blue.",
     call: "if",
     callIf: "the blockage does not clear after three rounds, or they pass out",
-    organ: "Throat",
-    words: "food stuck throat heimlich",
+    words: "choke food stuck throat heimlich breathe breathing breath baby child swallowed",
     steps: [
       "If they can cough, tell them to keep coughing. Do nothing else.",
       "If they cannot, lean them forward and give up to 5 sharp blows between the shoulder blades with the heel of your hand.",
@@ -66,15 +106,19 @@ export const GUIDES: Guide[] = [
       "If they pass out, start CPR.",
     ],
     never: ["Do not reach into the mouth for something you cannot see."],
+    young: {
+      name: "Baby under 1",
+      signs: "Cannot cry, cough or breathe. May turn blue.",
+      steps: [
+        "If the baby is crying or coughing hard, let them cough. Watch closely.",
+        "If not, lay the baby face down along your forearm, head lower than the chest. Give up to 5 firm blows between the shoulder blades with the heel of your hand.",
+        "If that fails, turn the baby face up. Give up to 5 sharp pushes in the centre of the chest with the heel of one hand.",
+        "Keep switching: 5 back blows, 5 chest pushes.",
+        "If the baby goes limp or stops responding, start CPR.",
+      ],
+      never: ["Never squeeze a baby's belly.", "Do not reach into the mouth for something you cannot see."],
+    },
     also: [
-      {
-        title: "For a baby under 1",
-        steps: [
-          "Lay the baby face down along your forearm, head lower than the chest, and give up to 5 back blows.",
-          "Turn the baby over and give up to 5 pushes with two fingers in the centre of the chest.",
-          "Never squeeze a baby's belly.",
-        ],
-      },
       { title: "Pregnant, or too large to reach round", steps: ["Pull on the centre of the chest instead of the belly."] },
       { title: "If you are alone", steps: ["Push your belly hard against the back of a chair or a counter edge."] },
     ],
@@ -84,8 +128,7 @@ export const GUIDES: Guide[] = [
     name: "Heavy bleeding",
     signs: "Blood that spurts, soaks through a dressing or will not stop.",
     call: "now",
-    organ: "Blood",
-    words: "cut wound blood",
+    words: "cut wound blood knife stab deep gash dog cat animal bite",
     steps: [
       "Press hard on the wound with a clean cloth, or your hand if there is nothing else.",
       "Keep pressing without lifting to look. If blood soaks through, add more cloth on top.",
@@ -100,8 +143,7 @@ export const GUIDES: Guide[] = [
     name: "Heart attack",
     signs: "Pressure or pain in the chest, which may spread to the arm, jaw or back. Sweating, sickness, short of breath.",
     call: "now",
-    organ: "Heart",
-    words: "chest pain",
+    words: "chest pain tight pressure",
     steps: [
       "Call for an ambulance. Do not drive them yourself unless there is no other way.",
       "Sit them down, leaning back with knees bent. Loosen tight clothes.",
@@ -115,8 +157,7 @@ export const GUIDES: Guide[] = [
     name: "Stroke",
     signs: "Face drooping on one side, an arm that drifts down, slurred speech. Any one of these is enough.",
     call: "now",
-    organ: "Brain",
-    words: "face droop slurred speech",
+    words: "face droop slurred speech numb arm weak",
     steps: [
       "Call for an ambulance straight away, even if it passes.",
       "Note the time it started, or when they were last well. Treatment depends on it.",
@@ -130,8 +171,7 @@ export const GUIDES: Guide[] = [
     name: "Severe allergic reaction",
     signs: "Swollen lips, tongue or throat, trouble breathing, a sudden rash, faintness, after food, a sting or a medicine.",
     call: "now",
-    organ: "Throat",
-    words: "anaphylaxis epipen bee sting peanut",
+    words: "anaphylaxis epipen bee sting peanut allergic swelling swollen tongue lips breathe breathing breath rash hives",
     steps: [
       "Use their adrenaline pen if they have one: press it hard into the outer thigh, through clothes if needed.",
       "Call for an ambulance and say “anaphylaxis”.",
@@ -146,8 +186,7 @@ export const GUIDES: Guide[] = [
     signs: "Shaking, stiffening or staring, and not responding.",
     call: "if",
     callIf: "it lasts over 5 minutes, repeats, is their first, happens in water or pregnancy, or they are hurt",
-    organ: "Brain",
-    words: "fit epilepsy convulsion",
+    words: "fit fitting epilepsy epileptic convulsion shaking",
     steps: [
       "Look at the clock and time it.",
       "Move hard or sharp things away. Put something soft under their head.",
@@ -161,9 +200,8 @@ export const GUIDES: Guide[] = [
     name: "Burns and scalds",
     signs: "Red, blistered, white or charred skin after heat, steam, chemicals or electricity.",
     call: "if",
-    callIf: "it is larger than their hand, deep, white or charred, or on the face, hands, feet or genitals",
-    organ: "Skin",
-    words: "scald hot water fire",
+    callIf: "it is larger than their hand, deep, white or charred, on the face or genitals, or from chemicals or electricity",
+    words: "burnt scald hot water oil pan stove iron fire steam chemical",
     steps: [
       "Hold the burn under cool running water for 20 minutes. This still helps up to 3 hours later.",
       "Take off rings, watches and clothing near it, unless stuck to the skin.",
@@ -171,14 +209,36 @@ export const GUIDES: Guide[] = [
       "Keep the rest of the body warm.",
     ],
     never: ["No ice, butter, oil or toothpaste.", "Do not burst blisters."],
+    after: [
+      "Take paracetamol or ibuprofen for the pain, as the packet says.",
+      "Have it seen by a doctor if it blisters on a hand, foot or joint.",
+      "See a doctor if the pain gets worse, or it turns hot, swollen or leaks pus.",
+    ],
+  },
+  {
+    id: "head-injury",
+    name: "Hit on the head",
+    signs: "A blow to the head. There may be a bump, a headache or feeling dazed.",
+    call: "if",
+    callIf:
+      "they were knocked out, are hard to wake, have a seizure, are confused, see or speak badly, have a dent in the skull, or clear fluid comes from an ear or the nose",
+    words: "hit head bump bang bumped banged knocked concussion fell fall",
+    steps: [
+      "Sit them down and keep them still. If the neck may be hurt, do not move them.",
+      "Hold a wrapped cold pack on the bump for up to 20 minutes.",
+      "Press gently on a cut with a clean cloth, unless something is stuck in it or the skull feels soft.",
+      "If they are sick, or are not themselves, have them seen at a hospital today.",
+      "Make sure someone stays with them for the first 48 hours.",
+    ],
+    never: ["Do not let them drive, drink alcohol or play sport today."],
+    after: ["Take paracetamol for the headache, not ibuprofen or aspirin.", "See a doctor if it still bothers them after 2 weeks."],
   },
   {
     id: "poisoning",
     name: "Poisoning or overdose",
     signs: "Swallowed, breathed in or touched something harmful, or took too much medicine. They may still look well.",
     call: "now",
-    organ: "Liver",
-    words: "overdose bleach tablets swallowed",
+    words: "overdose bleach tablets pills swallowed drank poison chemical",
     steps: [
       "Move them to fresh air if it was a gas or fumes, without breathing it in yourself.",
       "Call for an ambulance or your poison centre, even if they feel fine.",
@@ -194,8 +254,7 @@ export const GUIDES: Guide[] = [
     signs: "Shaky, sweating, confused, hungry or bad-tempered, in someone with diabetes.",
     call: "if",
     callIf: "they pass out, cannot swallow, or are no better after 15 minutes",
-    organ: "Pancreas",
-    words: "hypo diabetes insulin hypoglycaemia",
+    words: "hypo diabetes diabetic insulin hypoglycaemia shaky",
     steps: [
       "Give something sugary at once: a small glass of juice or normal fizzy drink, or 4 to 5 glucose tablets.",
       "Wait 10 to 15 minutes. If they are no better, give the same again.",
@@ -208,8 +267,7 @@ export const GUIDES: Guide[] = [
     name: "Heatstroke",
     signs: "Very hot, confused, headache, may stop sweating or collapse.",
     call: "now",
-    organ: "Skin",
-    words: "sun hot heat exhaustion",
+    words: "sun sunstroke hot heat exhaustion overheated",
     steps: [
       "Move them somewhere cool and take off outer clothing.",
       "Cool them fast: pour or sponge on cold water and fan them, or use cold water up to the neck.",
@@ -223,8 +281,7 @@ export const GUIDES: Guide[] = [
     name: "Snake bite",
     signs: "Puncture marks, pain or swelling. Assume it is venomous.",
     call: "now",
-    organ: "Feet",
-    words: "bitten venom",
+    words: "bitten bit bite venom",
     steps: [
       "Move away from the snake. Remember its colour if you saw it, but do not chase it.",
       "Keep the person still and calm. Moving spreads venom.",
@@ -239,8 +296,7 @@ export const GUIDES: Guide[] = [
     name: "Electric shock",
     signs: "Contact with a live wire or appliance.",
     call: "now",
-    organ: "Heart",
-    words: "electricity current",
+    words: "electrocuted electricity current socket wire",
     steps: [
       "Do not touch them yet. Switch the power off at the mains.",
       "If you cannot, stand on something dry and push the source away with a dry wooden or plastic object.",
@@ -254,8 +310,7 @@ export const GUIDES: Guide[] = [
     name: "Drowning",
     signs: "Pulled from water and not responding, or coughing and short of breath.",
     call: "now",
-    organ: "Lungs",
-    words: "water pool",
+    words: "drown drowned water pool sea",
     steps: [
       "Get them out only if you can do it safely. Throw or reach something to them first.",
       "If they are not breathing, tilt the head back and give 5 rescue breaths.",
@@ -270,8 +325,7 @@ export const GUIDES: Guide[] = [
     signs: "Pain, swelling, an odd shape, or cannot put weight on it.",
     call: "if",
     callIf: "bone shows, it bleeds heavily, or it may be the head, neck, back, hip or thigh",
-    organ: "Bones",
-    words: "fracture broken arm leg",
+    words: "fracture fractured broke broken bone arm leg wrist finger ankle hip",
     steps: [
       "Keep it still in the position you found it. Support it with your hands, cushions or clothing.",
       "Stop any bleeding by pressing around the bone, not on it.",
@@ -286,8 +340,7 @@ export const GUIDES: Guide[] = [
     signs: "Pale, dizzy, then briefly passes out.",
     call: "if",
     callIf: "they do not wake within 1 minute, are pregnant, hurt, or had chest pain",
-    organ: "Blood",
-    words: "dizzy passed out",
+    words: "faint dizzy passed out blackout collapsed unconscious",
     steps: [
       "Lay them down and raise their legs.",
       "Loosen tight clothing and give them air.",
@@ -301,8 +354,7 @@ export const GUIDES: Guide[] = [
     signs: "Blood from one or both nostrils.",
     call: "if",
     callIf: "it lasts over 30 minutes, is very heavy, or followed a blow to the head",
-    organ: "Throat",
-    words: "nose blood",
+    words: "nose nosebleed blood bleeding",
     steps: [
       "Sit up and lean forward, not back.",
       "Pinch the soft part of the nose, just above the nostrils, for 10 to 15 minutes without letting go. Breathe through your mouth.",
@@ -315,8 +367,7 @@ export const GUIDES: Guide[] = [
     name: "Sprain",
     signs: "A twisted joint that is painful, swollen or bruised.",
     call: "rarely",
-    organ: "Knees",
-    words: "twisted ankle",
+    words: "twisted twist ankle knee wrist swollen",
     steps: [
       "Rest it, and take off anything tight before it swells.",
       "Put a wrapped cold pack on it for up to 20 minutes, every 2 to 3 hours.",
@@ -331,8 +382,7 @@ export const GUIDES: Guide[] = [
     signs: "Sharp pain, then a red swollen patch.",
     call: "if",
     callIf: "lips, tongue or throat swell, breathing is hard, or they feel faint",
-    organ: "Skin",
-    words: "insect wasp",
+    words: "stung sting insect wasp bee hornet",
     steps: [
       "Remove the sting quickly by scraping it sideways with a fingernail or card.",
       "Wash with soap and water.",
@@ -346,8 +396,7 @@ export const GUIDES: Guide[] = [
     signs: "Cold, numb, pale or waxy skin, usually fingers, toes, nose or ears.",
     call: "if",
     callIf: "skin stays white, hard or numb, or they are shivering, confused or drowsy",
-    organ: "Feet",
-    words: "cold numb",
+    words: "cold numb frozen fingers toes snow",
     steps: [
       "Get them indoors and out of wet clothes.",
       "Warm the area in water at 37 to 39°C for about 30 minutes, only if it cannot freeze again.",
@@ -361,8 +410,7 @@ export const GUIDES: Guide[] = [
     name: "Blister",
     signs: "A small pocket of fluid from rubbing.",
     call: "rarely",
-    organ: "Feet",
-    words: "shoe rubbing",
+    words: "shoe rubbing rubbed heel",
     steps: [
       "Leave it whole. The skin over it keeps germs out.",
       "Cover it with a soft plaster or padded dressing.",
@@ -379,7 +427,9 @@ export function emergencyNumber(zone = Intl.DateTimeFormat().resolvedOptions().t
   if (zone === "Pacific/Auckland") return "111";
   if (
     /^(US|Canada)\//.test(zone) ||
-    /^America\/(New_York|Detroit|Chicago|Denver|Boise|Phoenix|Los_Angeles|Anchorage|Juneau|Toronto|Vancouver|Edmonton|Winnipeg|Regina|Halifax|St_Johns|Indiana|Kentucky)/.test(zone) ||
+    /^America\/(New_York|Detroit|Chicago|Denver|Boise|Phoenix|Los_Angeles|Anchorage|Juneau|Toronto|Vancouver|Edmonton|Winnipeg|Regina|Halifax|St_Johns|Indiana|Kentucky)/.test(
+      zone,
+    ) ||
     zone === "Pacific/Honolulu"
   )
     return "911";

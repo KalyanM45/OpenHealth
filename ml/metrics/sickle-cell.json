@@ -1,0 +1,21 @@
+{
+  "roc_auc": 0.9795,
+  "sensitivity": 0.9286,
+  "specificity": 0.931,
+  "pr_auc": 0.9934,
+  "ppv": 0.975,
+  "npv": 0.8182,
+  "f1": 0.9512,
+  "f2": 0.9375,
+  "mcc": 0.8257,
+  "accuracy": 0.9292,
+  "balanced_accuracy": 0.9298,
+  "brier": 0.0564,
+  "brier_skill": 0.7041,
+  "log_loss": 0.1966,
+  "net_benefit": 0.6726,
+  "calibration_slope": 0.983,
+  "expected_observed": 0.931,
+  "kind_auc": 0.9795,
+  "kind_right": 0.9292
+}

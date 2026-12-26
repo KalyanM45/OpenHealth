@@ -33,6 +33,11 @@ class JobNotFoundError(OpenHealthError):
     code = "job_not_found"
 
 
+class SampleNotFoundError(OpenHealthError):
+    status_code = status.HTTP_404_NOT_FOUND
+    code = "sample_not_found"
+
+
 class InvalidInputError(OpenHealthError):
     status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     code = "invalid_input"

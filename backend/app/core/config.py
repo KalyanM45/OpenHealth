@@ -48,6 +48,17 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = 45.0
 
+    # Chat. Nemotron runs at NVIDIA and needs a key. Without one, a model in Ollama on this computer answers.
+    # Without either, questions are answered with the matching MedlinePlus page.
+    nvidia_api_key: str | None = Field(default=None, validation_alias="NVIDIA_API_KEY")
+    nvidia_url: str = "https://integrate.api.nvidia.com/v1/"
+    nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    ollama_url: str | None = "http://localhost:11434/v1/"
+    ollama_model: str = "gemma3:4b"
+    ollama_timeout_seconds: float = 180.0
+    # Lets the chat search the web, with any model. The search words go to Ollama.
+    web_search_key: str | None = Field(default=None, description="Key from https://ollama.com/settings/keys")
+
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024

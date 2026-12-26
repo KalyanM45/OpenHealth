@@ -1,0 +1,8 @@
+{
+  "sensitivity": 0.7583,
+  "specificity": 0.96,
+  "mean_iou": 0.7898,
+  "false_boxes_per_image": 0.0552,
+  "malignant_caught": 0.6154,
+  "benign_cleared": 1.0
+}

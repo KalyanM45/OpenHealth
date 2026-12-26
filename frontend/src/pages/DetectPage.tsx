@@ -1,146 +1,246 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { Catalog, Condition, PlannedCondition } from "../api/types";
-import { ORGAN_OF } from "../body/views";
-import { Search } from "../components/Search";
-import { useBodyPick, useBodyView } from "../components/Shell";
+import type { Catalog } from "../api/types";
+import { Examples } from "../components/Films";
+import { useBodyPick, useBodyView, useLight } from "../components/Shell";
 import { Loading, Notice } from "../components/ui";
+import { byArea, headToToe, isReady, matching, needs, type Entry } from "../conditions";
+import { aidPath, guidesFor } from "../firstAid";
+import { useAim } from "../hooks/useAim";
 import { useAsync } from "../hooks/useAsync";
-import { MODALITY } from "../utils/format";
+import { pct } from "../utils/format";
 
-type Entry = Condition | PlannedCondition;
-const isReady = (e: Entry): e is Condition => "model" in e && e.model !== null;
-
-/** The conditions as a lens: rows swell around the one in focus and thin out away from it. */
-function rowHeights(count: number, focus: number | undefined, total: number): number[] {
-  if (focus === undefined) return Array<number>(count).fill(total / count);
-  const weights = Array.from({ length: count }, (_, i) => 1 + 2.6 * Math.exp(-(((i - focus) / 1.5) ** 2)));
-  const sum = weights.reduce((a, b) => a + b, 0);
-  return weights.map((w) => (w / sum) * total);
+function Row({ entry, chosen, onChoose, onAim }: { entry: Entry; chosen: boolean; onChoose: (e: Entry, byKey?: boolean) => void; onAim: (organ?: string) => void }) {
+  const light = useLight();
+  const ready = isReady(entry);
+  const point = (organ?: string) => {
+    light(organ);
+    onAim(organ);
+  };
+  return (
+    <li>
+      <button
+        type="button"
+        className={`row${ready ? "" : " planned"}`}
+        aria-pressed={chosen}
+        data-id={entry.id}
+        onClick={(e) => onChoose(entry, e.detail === 0)}
+        onPointerEnter={(e) => e.pointerType === "mouse" && point(entry.organ)}
+        onPointerLeave={() => point()}
+        onBlur={() => point()}
+      >
+        <span>{entry.name}</span>
+        <small>{ready ? needs(entry) : "Planned"}</small>
+      </button>
+    </li>
+  );
 }
 
-function Index({ catalog }: { catalog: Catalog }) {
+function Chosen({ entry, others, onChoose, onClear }: { entry: Entry; others: Entry[]; onChoose: (e: Entry) => void; onClear: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <>
+      <button type="button" className="close-panel" aria-label="Show the whole body" onClick={onClear} />
+      <h2>{entry.name}</h2>
+      {isReady(entry) ? (
+        <>
+          <p>{needs(entry)}</p>
+          <Link to={`/check/${entry.id}`} className="button">
+            Start
+          </Link>
+          {entry.samples.length > 0 && (
+            <Examples condition={entry} onPick={(sample, shot) => navigate(`/check/${entry.id}`, { state: { sample, shot } })} />
+          )}
+          <dl className="focus-score">
+            <div>
+              <dt>Ill, found</dt>
+              <dd>{pct(entry.model!.metrics.sensitivity)}</dd>
+            </div>
+            <div>
+              <dt>Healthy, cleared</dt>
+              <dd>{pct(entry.model!.metrics.specificity)}</dd>
+            </div>
+          </dl>
+        </>
+      ) : (
+        <>
+          <p>Planned</p>
+          <Link to={`/ask?q=${encodeURIComponent(entry.name)}`} className="button quiet">
+            Read about it
+          </Link>
+          {others.map((e) => (
+            <button key={e.id} type="button" className="link" onClick={() => onChoose(e)}>
+              {e.name}
+            </button>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+function Detect({ catalog }: { catalog: Catalog }) {
   const { key } = useLocation();
   const [params] = useSearchParams();
-  const organ = params.get("organ");
-  const entries = useMemo<Entry[]>(() => [...catalog.ready, ...catalog.planned].sort((a, b) => a.height - b.height), [catalog]);
-  /** Nothing is chosen until the person points at something, so the whole body shows first. */
-  const [focus, setFocus] = useState<number>();
-  const [{ width, height: total }, setBox] = useState({ width: 400, height: 700 });
-  const list = useRef<HTMLOListElement>(null);
-  const current = focus === undefined ? undefined : entries[Math.round(focus)];
-  useBodyView(current?.organ, current?.height, current !== undefined);
+  const wanted = { organ: params.get("organ") ?? undefined, check: params.get("check") ?? undefined };
+  const entries = useMemo(() => headToToe(catalog), [catalog]);
+  const ready = useMemo(() => entries.filter(isReady), [entries]);
 
+  const [chosen, setChosen] = useState<Entry>();
+  const [organ, setOrgan] = useState<string>();
+  const [text, setText] = useState("");
+  const [all, setAll] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  // Pointing at a check moves the body there. Once one is chosen, the body stays with it.
+  const [aimed, aim] = useAim();
+  const shownOrgan = chosen?.organ ?? organ ?? aimed;
+  useBodyView(shownOrgan, chosen?.height, shownOrgan !== undefined);
+
+  const clear = useCallback(() => {
+    setChosen(undefined);
+    setOrgan(undefined);
+    setText("");
+    aim();
+  }, [aim]);
+
+  /** Shows what there is for an organ, and chooses for the person only when there is one working check. */
   const pick = useCallback(
-    (name: string) => {
-      const same = entries.map((e, i) => ({ e, i })).filter(({ e }) => e.organ === name);
-      setFocus((same.find(({ e }) => isReady(e)) ?? same[0])?.i);
+    (name?: string) => {
+      clear();
+      if (!name) return;
+      const here = entries.filter((e) => e.organ === name);
+      const working = here.filter(isReady);
+      setOrgan(name);
+      if (working.length === 1) setChosen(working[0]);
     },
-    [entries],
+    [entries, clear],
   );
-  useBodyPick(useCallback((part: string) => pick(ORGAN_OF[part]), [pick]));
+  const caption = useCallback(
+    (name: string) => {
+      const working = ready.filter((e) => e.organ === name);
+      return working.length ? working.map((e) => e.name).join(", ") : entries.some((e) => e.organ === name) ? "Planned" : "";
+    },
+    [ready, entries],
+  );
+  useBodyPick(pick, caption);
 
   // Arriving, or choosing the page again in the navigation, starts fresh.
   useEffect(() => {
-    if (organ) pick(organ);
-    else setFocus(undefined);
-  }, [key, organ, pick]);
-  const clamp = useCallback((i: number) => Math.min(entries.length - 1, Math.max(0, i)), [entries.length]);
+    pick(wanted.organ);
+    if (wanted.check) setChosen(entries.find((e) => e.id === wanted.check));
+  }, [key, wanted.organ, wanted.check, entries, pick]);
 
-  useEffect(() => {
-    const el = list.current!;
-    const observer = new ResizeObserver(([entry]) => setBox({ width: entry.contentRect.width, height: entry.contentRect.height }));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  // The wheel moves the scan line, one condition per notch or a smooth glide on a trackpad.
-  useEffect(() => {
-    const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) return;
-      setFocus((f) => (f === undefined ? 0 : clamp(f + Math.max(-1, Math.min(1, e.deltaY / 100)))));
-    };
-    window.addEventListener("wheel", onWheel, { passive: true });
-    return () => window.removeEventListener("wheel", onWheel);
-  }, [clamp]);
-
-  const point = (e: PointerEvent<HTMLElement>) => {
-    const box = e.currentTarget.getBoundingClientRect();
-    setFocus(clamp(((e.clientY - box.top) / box.height) * entries.length - 0.5));
+  /** With the keyboard, focus goes along to the panel, past the rest of the list. */
+  const choose = (entry: Entry, byKey = false) => {
+    if (!byKey) return setChosen(entry);
+    flushSync(() => setChosen(entry));
+    panel.current?.querySelector<HTMLElement>(".button")?.focus();
   };
 
-  const search = (text: string) => {
-    const q = text.trim().toLowerCase();
-    if (!q) return setFocus(undefined);
-    const starts = entries.findIndex((e) => e.name.toLowerCase().startsWith(q));
-    const contains = entries.findIndex((e) => `${e.name} ${e.organ}`.toLowerCase().includes(q));
-    if (starts >= 0 || contains >= 0) setFocus(starts >= 0 ? starts : contains);
+  /** Closing the panel removes the button that was pressed, so focus goes back to the row it came from. */
+  const close = () => {
+    const name = chosen?.id;
+    flushSync(clear);
+    list.current?.querySelector<HTMLElement>(`[data-id="${name}"]`)?.focus();
   };
+
+  const typed = text.trim();
+  const found = typed ? matching(entries, typed) : organ ? entries.filter((e) => e.organ === organ) : undefined;
+  const shown = found && [...found.filter(isReady), ...found.filter((e) => !isReady(e))];
+  const guides = typed.length > 2 ? guidesFor(typed).slice(0, 2) : [];
+  const row = (e: Entry) => <Row key={e.id} entry={e} chosen={e.id === chosen?.id} onChoose={choose} onAim={aim} />;
 
   const onKeyDown = (e: KeyboardEvent) => {
-    const move = { ArrowDown: 1, ArrowUp: -1, PageDown: 6, PageUp: -6 }[e.key];
-    if (e.key === "Escape") setFocus(undefined);
+    if (e.key === "Escape") return clear();
+    const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!move) return;
     e.preventDefault();
-    const next = focus === undefined ? 0 : clamp(Math.round(focus) + move);
-    setFocus(next);
-    if (list.current!.contains(document.activeElement)) list.current!.querySelectorAll<HTMLElement>("a, button")[next].focus();
+    const rows = [...list.current!.querySelectorAll<HTMLElement>(".row, summary")].filter((r) => !r.closest("details:not([open]) ul"));
+    const now = rows.indexOf(document.activeElement as HTMLElement);
+    const next = rows[Math.max(0, Math.min(rows.length - 1, now + move))];
+    next?.focus();
+    aim(entries.find((x) => x.id === next?.dataset.id)?.organ);
   };
 
-  const rows = rowHeights(entries.length, focus, total);
-  const active = focus === undefined ? -1 : Math.round(focus);
-
   return (
-    <div className="detect" onKeyDown={onKeyDown}>
-      <ol className="index" ref={list} onPointerMove={point} onPointerDown={point}>
-        {entries.map((e, i) => {
-          const near = focus !== undefined && Math.abs(i - focus) < 3.5;
-          // Large enough to read, but never wider than the column.
-          const fits = (width - 56) / (e.name.length * 0.56);
-          const style = { height: rows[i], fontSize: Math.max(12, Math.min(32, fits, rows[i] * 0.66)) };
-          const className = `${isReady(e) ? "ready" : "planned"}${i === active ? " active" : ""}${near || rows[i] >= 13 || isReady(e) ? "" : " tick"}`;
-          return (
-            <li key={e.id} style={style} className={className}>
-              {isReady(e) ? (
-                <Link to={`/check/${e.id}`} onFocus={() => setFocus(i)}>
-                  {e.name}
-                </Link>
-              ) : (
-                <button type="button" onFocus={() => setFocus(i)} onClick={() => setFocus(i)}>
-                  {e.name}
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-
-      <section className="focus" aria-live="polite">
-        <h1>Disease detection</h1>
-        {current && (
+    <div className={`detect${chosen ? " chosen" : ""}`} onKeyDown={onKeyDown}>
+      <section className="picker" aria-label="Checks" ref={list}>
+        <h1 className="sr-only">Disease detection</h1>
+        <label htmlFor="pick" className="sr-only">
+          Find a check
+        </label>
+        <input
+          id="pick"
+          type="search"
+          autoComplete="off"
+          placeholder="Knee, sugar, skin…"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            aim();
+            setChosen(undefined);
+            setOrgan(undefined);
+          }}
+        />
+        {shown ? (
           <>
-            <h2>{current.name}</h2>
-            <p className="focus-organ">
-              {current.organ}, {MODALITY[current.modality].toLowerCase()}
-            </p>
-            {isReady(current) ? (
-              <Link to={`/check/${current.id}`} className="button">
-                {current.modality === "tabular" ? "Enter values" : "Open a scan"}
-              </Link>
+            {!typed && (
+              <p className="picker-for">
+                {organ}
+                <button type="button" className="link" onClick={clear}>
+                  Show all
+                </button>
+              </p>
+            )}
+            {guides.map((g) => (
+              <p key={g.id} className="picker-aid">
+                <Link to={aidPath(g, typed)}>First aid: {g.name}</Link>
+              </p>
+            ))}
+            <ul className="rows">{shown.map(row)}</ul>
+            {!shown.length && (
+              <p className="picker-none">
+                {typed ? `No check for “${typed}”.` : "Nothing here yet."}{" "}
+                {typed && <Link to={`/ask?q=${encodeURIComponent(typed)}`}>Ask about it</Link>}
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="picker-tabs" role="group" aria-label="Which checks to show">
+              <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>
+                Ready <small>{ready.length}</small>
+              </button>
+              <button type="button" aria-pressed={all} onClick={() => setAll(true)}>
+                All <small>{entries.length}</small>
+              </button>
+            </div>
+            {all ? (
+              byArea(entries).map((area) => {
+                const working = area.entries.filter(isReady).length;
+                return (
+                  <details key={area.name} name="area">
+                    <summary>
+                      {area.name}
+                      <small>{working ? `${working} ready` : "Planned"}</small>
+                    </summary>
+                    <ul className="rows">{area.entries.map(row)}</ul>
+                  </details>
+                );
+              })
             ) : (
-              <>
-                <p>Not available yet</p>
-                <Link to={`/ask?q=${encodeURIComponent(current.name)}`} className="button quiet">
-                  Read about it
-                </Link>
-              </>
+              <ul className="rows">{ready.map(row)}</ul>
             )}
           </>
         )}
       </section>
 
-      <Search conditions={catalog.ready} onText={search} />
+      <section className="focus" aria-live="polite" ref={panel}>
+        {chosen && <Chosen key={chosen.id} entry={chosen} others={ready.filter((e) => e.organ === chosen.organ)} onChoose={setChosen} onClear={close} />}
+      </section>
     </div>
   );
 }
@@ -159,5 +259,5 @@ export function DetectPage() {
         </p>
       </Notice>
     );
-  return data ? <Index catalog={data} /> : <Loading />;
+  return data ? <Detect catalog={data} /> : <Loading />;
 }

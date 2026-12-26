@@ -166,3 +166,7 @@ frontend/dist/
 .ruff_cache/
 backend/data/
 *.tsbuildinfo
+.claude/
+.dvc/
+.dvcignore
+*.stackdump

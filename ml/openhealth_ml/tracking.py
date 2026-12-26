@@ -15,6 +15,7 @@ logger = get_logger("ml.tracking")
 def version_of(manifest: dict) -> str:
     """Names everything that affects a result, so the same data, code and parameters give the same version."""
     parts = [manifest[k] for k in ("model_sha256", "threshold", "reference")] + [manifest.get("keep_threshold")]
+    parts += [manifest[k] for k in ("serious_from", "min_track", "calibration", "piece_threshold") if k in manifest]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:10]
 
 

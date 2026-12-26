@@ -1,0 +1,279 @@
+# Why each model is the way it is: what was seen in the data, what was done, and what came of it.
+# Written by hand after reading the data report. `openhealth_ml.report` copies it into each model's report.
+
+clinical:   # applies to every model trained on values
+  - saw: Some values are missing.
+    did: Filled with the median of the training folds. Rows are never dropped, and the form asks for every value.
+    result: The filling is learned inside each fold, so test people never influence it.
+  - saw: Every dataset is difficult in its own way (gaps, long tails, extreme values, uneven groups).
+    did: The playbook looks at each one, chooses what to try, and tunes it. Its rules come from experiments on these datasets.
+    result: Its model goes live only if it clearly beats a simple one on unseen people. The Model section shows the outcome.
+  - saw: There are several ways to deal with a smaller group, and no way to know beforehand which one suits a dataset.
+    did: Each approach gets every algorithm and the same tuning. Probabilities are put back to the real share of ill people.
+    result: The best of each approach is compared on the same unseen people, with every measure.
+  - saw: Accuracy looks good for a model that clears everyone when an illness is rare.
+    did: The cut-off is set to catch at least 90% of cases and never above 50%, and the Brier score of the probability picks the model. All measures are logged.
+    result: The Results section says what each measure is for.
+  - saw: Some inputs show no clear difference between the groups.
+    did: Kept. A test looks at one input at a time, and removing inputs after looking at all people would leak the answer.
+    result: The model can still ignore them.
+
+images:     # applies to every model trained on scans, images and video
+  - saw: Pictures of the same person, or near copies, look alike.
+    did: Everything known to belong together is kept in one split.
+    result: Known copies cannot flatter the test. Where the data does not name patients, that is listed under the limits.
+
+signals:    # applies to every model trained on recordings
+  - saw: Pieces of one recording look alike.
+    did: Whole people, or whole recordings where the data does not name people, sit on one side of the split.
+    result: The test says how it does on someone new, not on another minute of someone it knows.
+  - saw: A recording is long, and one wrong mark in it is not one wrong result.
+    did: Both limits are set together on training people, with single pieces and whole recordings counting the same.
+    result: See the two kinds of results below.
+
+arrhythmia:
+  - saw: The first version was tested on 21 people of the first database. It caught 97% of extra beats from the lower heart but only 36% of those from the upper heart, and cleared 48% of usual recordings.
+    did: It was rejected. Those people moved to training, a second database with many upper-heart beats was added, and 28 of its recordings that no version had seen became the new test.
+    result: The gates stayed the same.
+  - saw: Everyone's heartbeat looks different on an ECG.
+    did: Every beat is compared with the usual beat of the same recording.
+    result: The model needs no picture of a normal beat that fits everybody.
+
+epilepsy:
+  - saw: The data does not say which of its 500 recordings belong to one of its 10 people.
+    did: Whole recordings are kept on one side, and the problem is named under the limits.
+    result: The near-perfect result will not hold for new people. The model shows how the method works, not how good it is.
+
+heart-disease:
+  - saw: The popular Kaggle copy has the labels the wrong way round.
+    did: Read the original UCI file, where 0 narrowed vessels means healthy.
+    result: Covered by a test.
+diabetes:
+  - saw: Blood pressure, BMI, glucose, skin fold and insulin are sometimes 0, which is impossible in a living person.
+    did: Treated 0 as missing.
+    result: About half of the insulin values turn out to be missing.
+breast-cancer:
+  - saw: Radius, perimeter and area measure nearly the same thing (rank correlation of 0.93 or more).
+    did: Left out 8 of the 30 columns, each at least 0.93 correlated with one that stays.
+    result: A shorter form that asks for 22 values.
+liver-disease:
+  - saw: Some rows are exact copies.
+    did: Dropped them, because a copy in both training and test would make the result look better than it is.
+    result: The model still cannot tell enough healthy people apart and fails its gate.
+parkinsons:
+  - saw: The Oxford data used before has only 8 healthy people, and its model failed the gate with a ROC AUC of 0.66.
+    did: Replaced it with 80 people from Spain, 40 of them healthy, recorded three times each.
+    result: Enough healthy people to measure how often they are flagged. The gate stayed the same.
+  - saw: There are 44 voice measurements for 80 people, and many say the same thing.
+    did: Kept one or two of each kind, chosen by what they measure and before looking at results.
+    result: A form with 8 values.
+kidney-disease:
+  - saw: Tests are missing far more often for the ill. Which values are missing separates the groups with a ROC AUC of 0.85.
+    did: Left out the four tests with the most gaps or that repeat another one, and fill gaps without telling the model.
+    result: Part of the near-perfect score may still come from this, and the limits say so.
+  - saw: A sodium of 4.5 and potassium of 39 and 47, which nobody survives.
+    did: Treated them as missing.
+    result: The rest of those people's values are still used.
+stroke-risk:
+  - saw: Children are in the data and almost never have a stroke, which makes any model look better.
+    did: Kept adults only.
+    result: The ROC AUC falls from 0.84 to about 0.81, which is the honest number.
+  - saw: Age alone reaches a ROC AUC of 0.80.
+    did: Kept the other values, but say on the page that age does nearly all the work.
+    result: Nobody should read it as a verdict on their habits.
+  - saw: Marriage, kind of work and place of living are in the data.
+    did: Left them out. They mostly stand for age, and added nothing in a check.
+    result: Fewer personal questions.
+appendicitis:
+  - saw: Children who were not operated on were diagnosed partly by the width of the appendix on ultrasound.
+    did: Left out everything from the ultrasound, although it lifts the ROC AUC from 0.80 to 0.92.
+    result: The model answers a harder question that comes earlier, before the ultrasound.
+fetal-health:
+  - saw: One recording was cut into several pieces, which look alike.
+    did: Kept all pieces of a recording in one fold.
+    result: The score is for recordings the model has never seen.
+  - saw: Ten of the values describe a histogram that only one program draws.
+    did: Left them out, and turned counts into a rate per ten minutes.
+    result: A form with values that a CTG report shows.
+maternal-risk:
+  - saw: 562 of the 1,014 rows are exact copies.
+    did: Dropped them.
+    result: The ROC AUC of a quick check falls from 0.97 to 0.94, because copies no longer sit in training and test.
+sepsis:
+  - saw: People who get sepsis are watched for longer, so the time in intensive care would give the answer away.
+    did: Took one moment per person, drawn from the same hours for both groups, and left the time out.
+    result: The model has to judge by the measurements.
+  - saw: Lactate, which doctors look at first, is missing for most people.
+    did: Left it out, because the form asks for every value and gaps would say who was suspected already.
+    result: A weaker but fairer model.
+spine:
+  - saw: The slip of the lowest vertebra has a very long tail.
+    did: Kept it as measured. It can be negative, so a log scale does not fit.
+    result: Tree models handle the tail without help.
+hepatitis-c:
+  - saw: Alkaline phosphatase is missing in 18 of 75 patients and in no healthy donor, so a gap could give the answer away.
+    did: Scored only the people who have the value, over five repeats of cross-validation.
+    result: ROC AUC stayed at 0.99, so the model does not rely on the gap.
+  - saw: Seven people are labelled "suspect blood donor".
+    did: Left them out, because they are neither healthy nor diagnosed.
+    result: 608 people remain.
+thyroid-function:
+  - saw: One person is recorded as 455 years old.
+    did: Treated the age as missing.
+    result: The rest of that person's values are still used.
+  - saw: The diagnosis was largely made from the same hormone levels the model reads.
+    did: Kept the model and said so under its limits.
+    result: Read the very high score as agreement with the lab's rules, not as an early warning.
+
+brain-tumor:
+  - saw: Neighbouring slices of one scan are almost identical.
+    did: Split by patient, and followed the tumour through the slices instead of judging each one alone.
+    result: 25 patients the model never saw make up the test.
+breast-lump:
+  - saw: The collection has many near copies, a few of them with contradictory labels.
+    did: Grouped copies into one split and dropped the contradictory ones.
+    result: 762 images in 606 groups remain.
+  - saw: The cut-off for "malignant" was set on validation images to catch 90%, but caught far fewer in the test.
+    did: Left it. Changing it after seeing the test would make the test worthless.
+    result: The model fails its gate and stays off. A next version needs more malignant examples, not another cut-off.
+bowel-polyp:
+  - saw: The polyp images contain no normal bowel, so false alarms could not be measured.
+    did: Added normal frames from Kvasir and videos from HyperKvasir.
+    result: Tested on frames with and without polyps, and on whole videos.
+  - saw: One of the two healthy test videos was marked several times.
+    did: Kept the model on, because it passes the gates set beforehand, and listed the false alarms under its limits.
+    result: The next version needs more healthy footage, and a gate on false marks in videos.
+pneumonia:
+  - saw: Patient numbers start again in every folder. The same number appears with different illnesses.
+    did: Treated the folder as part of the number, and kept the makers' own test set.
+    result: The result can be compared with others who use this data.
+  - saw: File size and brightness alone say a lot about who is ill.
+    did: Put every picture on the same square and let evened-out light compete. The check is listed under the limits.
+    result: Part of the score may still come from how the X-rays were made.
+malaria:
+  - saw: 27,558 cells come from only 200 people.
+    did: Kept all cells of a person on one side.
+    result: Results are lower than those of studies that split by cell, and closer to what a new patient would get.
+  - saw: The first version caught only 85% in the test. Its cut-off was 99%, so it cleared cells it called 95% likely to be infected.
+    did: No cut-off may be above 50% any more, for any model. The model was trained and tested again.
+    result: The flaw was noticed through the test, so the new catch rate is a little less independent than the others.
+skin:
+  - saw: There are 60 times as many moles as dermatofibromas, and many spots were photographed more than once.
+    did: Kept photos of a spot together, and let four ways of dealing with rare kinds compete.
+    result: See the comparison under Model.
+  - saw: Missing a cancer is worse than checking a mole for nothing.
+    did: Three kinds are flagged as a group, with a cut-off that aims to catch 90% of them.
+    result: The exact kind is shown too, but does not decide whether a spot is flagged.
+knee-arthritis:
+  - saw: Doctors themselves disagree about "doubtful" knees.
+    did: Flagged from grade 2, the usual line for arthritis on an X-ray.
+    result: Most mistakes sit around that line. See the table of kinds.
+  - saw: Both knees of a person are in the data.
+    did: Kept both on the same side of the split.
+    result: The test people are new to the model.
+retina:
+  - saw: The original photos differ in size, and the size alone says a lot about the grade.
+    did: Used the copy in which every photo was brought to 224 pixels.
+    result: Size can no longer give the answer away. The report shows what file facts still reveal.
+leukaemia:
+  - saw: Thousands of cells come from only 73 people.
+    did: Kept all cells of a person on one side.
+    result: Lower scores than those often quoted, but for people it has never seen.
+mpox:
+  - saw: The data comes with ready-made training folders full of turned and stretched copies.
+    did: Used the 228 original photos only, and kept each person on one side.
+    result: A small but honest test.
+foot-ulcer:
+  - saw: Some folders mix in photos from other sources without a label.
+    did: Used only the two labelled folders of cut-outs.
+    result: 1,055 pictures with a clear answer.
+  - saw: 342 of those 1,055 are exact copies of another one.
+    did: Kept one of each.
+    result: 713 different pictures. Results quoted elsewhere usually include the copies.
+nails:
+  - saw: Every photo appears several times, turned or recoloured, and the copies share a name.
+    did: Treated all copies of a photo as one.
+    result: No copy of a training photo sits in the test.
+brain-bleed:
+  - saw: Unlike the tumour scans, more than half of these people have nothing to find.
+    did: Gave training, validation and test the same share of people with bleeding, and count healthy scans left without any mark.
+    result: The first scan model here with a measured rate of false alarms on people without the illness.
+  - saw: Many bleeds are thin and small.
+    did: Trained on larger pictures (416 instead of 256 pixels).
+    result: Thin bleeds stay several pixels wide.
+
+pcos:
+  - saw: Two public ultrasound sets repeat a handful of scans thousands of times, some of them in both groups.
+    did: Left both out and used the values of 541 real patients.
+    result: A check without pictures, and with an honest test.
+  - saw: The number of follicles on ultrasound separates the groups best, but it is part of the diagnosis itself.
+    did: Left it out.
+    result: The check answers a useful question, whether an ultrasound is worth making.
+sickle-cell:
+  - saw: Half of the pictures of ill people are the other half with arrows drawn on them.
+    did: Used the pictures without arrows only.
+    result: The model cannot learn to look for arrows.
+ear-infection:
+  - saw: Three kinds have fewer than 20 photos each.
+    did: Left them out.
+    result: Six kinds that can be learned and tested.
+sore-throat:
+  - saw: Photos from the web appear in slightly different versions.
+    did: Nearly identical photos are kept on one side.
+    result: A small but honest test.
+cervical:
+  - saw: Several cells come from one microscope picture.
+    did: Kept all cells of a picture on one side.
+    result: The test shows new pictures, not new cells of a known one.
+  - saw: The score is nearly perfect, and brightness and file size alone reach 0.80.
+    did: Tested again on 300 cells with all colours made alike.
+    result: ROC AUC falls from 0.999 to 0.98 and specificity from 0.99 to 0.86. The model reads the cells, but colour helps it.
+thyroid-nodule:
+  - saw: No public set holds healthy thyroids next to nodules.
+    did: The model only judges a nodule that somebody has already found.
+    result: That limit is stated where the picture is asked for.
+tuberculosis:
+  - saw: Larger sets on the web mix ill people from one source with healthy people from another.
+    did: Used the smaller set from one hospital.
+    result: The model cannot tell people apart by the X-ray machine.
+kidney-stone:
+  - saw: Neighbouring files are neighbouring slices of one person, 99.9% alike. Random splits explain the near-perfect results others report.
+    did: Slices are kept together in blocks, and blocks that share a slice become one.
+    result: The result is lower than what others publish, and closer to the truth.
+dental:
+  - saw: The folder "Healthy Teeth" means that a jaw has some healthy teeth. Four out of five of those jaws also have a problem.
+    did: Left the folders alone and used the boxes that dentists drew around single teeth.
+    result: The model marks teeth instead of judging a jaw.
+  - saw: Decay, infection and broken teeth each have few examples.
+    did: All of them count as one kind, a tooth to check.
+    result: One clear question with enough examples.
+anaemia:
+  - saw: The photos show the whole eye with skin and lashes.
+    did: Cut out the inner eyelid along the outline that the makers drew.
+    result: The colour that matters fills the picture. The app asks for the same crop.
+fracture:
+  - saw: Four out of five X-rays show no break.
+    did: Used 1,400 of the 3,366 clear ones.
+    result: Training takes half the time and still sees twice as many clear X-rays as broken ones.
+multiple-sclerosis:
+  - saw: Each person has many small spots, and everyone in the data is ill.
+    did: Used larger pictures, kept spots from 12 pixels up and allowed up to three false marks per scan.
+    result: Small spots stay visible. False alarms on healthy people remain unmeasured, and the report says so.
+liver-tumour:
+  - saw: 131 people make 58,638 slices, and neighbouring slices are nearly the same.
+    did: Took up to 70 slices per person, spread evenly over the scan.
+    result: Training is several times faster and no person counts more than another.
+  - saw: Many people have no tumour larger than a few pixels in the slices used. A first version counted them as healthy.
+    did: Kept the 13 people listed as free of tumours as the healthy ones, and left out everyone whose tumours are too small to tell from errors of the outline.
+    result: Healthy means healthy in the test.
+  - saw: The slices lie on their side, and some are also upside down.
+    did: Turned them upright, and trained with copies flipped top to bottom.
+    result: It fits scans the way viewers show them.
+kidney-tumour:
+  - saw: Some scans have over 800 slices and others 64.
+    did: Took up to 70 slices per person, spread evenly over the scan.
+    result: People with fine scans do not dominate the training.
+covid-ct:
+  - saw: Of 1,110 people, only 50 have the changes outlined, and a public copy of the data lacks the healthy ones.
+    did: Took those 50 and 49 people with clear lungs from the complete archive, 1 GB of 11.
+    result: False alarms on clear lungs are measured.

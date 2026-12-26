@@ -11,6 +11,7 @@ def list_diets(container: ContainerDep) -> list[DietSummary]:
     return container.food.summaries()
 
 
-@router.get("/{diet_id}")
-def get_diet(diet_id: str, container: ContainerDep) -> DietPlan:
-    return container.food.plan_for(diet_id)
+@router.get("/{diet_ids}")
+def get_diet(diet_ids: str, container: ContainerDep, without: str = "") -> DietPlan:
+    """`diet_ids` and `without` take several names with commas between them: /food/heart,diabetes?without=fish"""
+    return container.food.plan_for(diet_ids, without)

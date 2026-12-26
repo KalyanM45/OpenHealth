@@ -5,11 +5,15 @@ from dataclasses import dataclass
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.detectors.registry import DetectorRegistry
-from app.insights.base import FallbackInsightProvider, InsightProvider, TextWriter
+from app.insights.base import FallbackInsightProvider, InsightProvider
 from app.insights.knowledge_base import KnowledgeBaseInsightProvider
+from app.llm.base import ChatModel, ModelChain
+from app.llm.compatible import CompatibleModel
+from app.llm.search import OllamaWebSearch
 from app.models.registry import ModelRegistry
 from app.monitoring.service import MonitoringService
 from app.services.analysis import AnalysisService
+from app.services.chat import ChatService
 from app.services.job_store import JobStore
 from app.services.queue import AsyncJobQueue
 from app.tools.ask import AskService
@@ -35,16 +39,25 @@ def build_insight_provider(settings: Settings) -> InsightProvider:
     return FallbackInsightProvider(gemini, knowledge_base)
 
 
-def build_writer(settings: Settings) -> TextWriter | None:
-    if not settings.gemini_api_key:
-        return None
-    try:
-        from app.insights.gemini import GeminiWriter
-
-        return GeminiWriter(settings.gemini_api_key, settings.gemini_model, settings.llm_timeout_seconds)
-    except Exception:
-        logger.exception("Could not initialise Gemini - questions will be answered from the source pages only")
-        return None
+def build_chat_models(settings: Settings) -> ModelChain:
+    models: list[ChatModel] = []
+    if settings.nvidia_api_key:
+        models.append(
+            CompatibleModel(
+                "Nemotron",
+                settings.nvidia_url,
+                settings.nvidia_model,
+                settings.llm_timeout_seconds,
+                api_key=settings.nvidia_api_key,
+                sent_to="NVIDIA",
+                extra={"chat_template_kwargs": {"enable_thinking": False}},
+            )
+        )
+    if settings.ollama_url:
+        local = settings.ollama_model.split(":")[0].capitalize()
+        models.append(CompatibleModel(local, settings.ollama_url, settings.ollama_model, settings.ollama_timeout_seconds))
+    logger.info("Chat models, first choice first", extra={"models": [m.name for m in models]})
+    return ModelChain(models)
 
 
 @dataclass
@@ -60,6 +73,7 @@ class Container:
     medicines: MedicineService
     ask: AskService
     food: FoodService
+    chat: ChatService
 
     @classmethod
     def build(cls, settings: Settings) -> "Container":
@@ -68,6 +82,8 @@ class Container:
         queue = AsyncJobQueue(settings.queue_workers, settings.queue_max_size, settings.job_timeout_seconds)
         store = JobStore(settings.data_dir, settings.retention_days)
         insights = build_insight_provider(settings)
+        medicines = MedicineService(MedicineNames(), DrugDatabase(), PackReader())
+        ask, food = AskService(), FoodService()
         return cls(
             settings=settings,
             models=models,
@@ -77,9 +93,18 @@ class Container:
             analysis=AnalysisService(detectors, queue, store, insights),
             monitoring=MonitoringService(detectors, store),
             insights=insights,
-            medicines=MedicineService(MedicineNames(), DrugDatabase(), PackReader()),
-            ask=AskService(build_writer(settings)),
-            food=FoodService(),
+            medicines=medicines,
+            ask=ask,
+            food=food,
+            chat=ChatService(
+                build_chat_models(settings),
+                ask,
+                store,
+                detectors,
+                food,
+                medicines,
+                OllamaWebSearch(settings.web_search_key) if settings.web_search_key else None,
+            ),
         )
 
     async def startup(self) -> None:
@@ -88,4 +113,5 @@ class Container:
 
     async def shutdown(self) -> None:
         await self.queue.stop()
+        await self.chat.close()
         self.store.close()

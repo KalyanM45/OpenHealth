@@ -9,7 +9,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from app.core.exceptions import QueueFullError
+from app.core.exceptions import InvalidInputError, QueueFullError
 from app.core.logging import get_logger, request_id_var
 
 logger = get_logger("queue")
@@ -87,7 +87,10 @@ class AsyncJobQueue:
                 raise
             except BaseException as exc:  # noqa: BLE001 - a worker must survive any job failure
                 self.failed += 1
-                logger.error("Job %s failed in worker %d: %r", task.id, index, exc, exc_info=not isinstance(exc, TimeoutError))
+                if isinstance(exc, InvalidInputError):
+                    logger.info("Job %s refused its input: %s", task.id, exc.message)  # nothing is wrong with the server
+                else:
+                    logger.error("Job %s failed in worker %d: %r", task.id, index, exc, exc_info=not isinstance(exc, TimeoutError))
                 try:
                     await task.on_failure(exc)
                 except Exception:

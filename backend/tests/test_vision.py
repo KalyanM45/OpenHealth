@@ -87,7 +87,7 @@ def test_long_videos_are_sampled(tmp_path) -> None:
         ([("a.png", b"not an image")], "not a readable image"),
         ([("a.zip", b"nope")], "damaged"),
         ([("a.mp4", b"nope")], "could not be decoded"),
-        ([("a.txt", b"hi")], "No images found"),
+        ([("a.txt", b"hi")], "not a picture"),
         ([("a.png", png(np.zeros((8, 8), np.uint8)))], "smaller than 32"),
         ([("a.png", png(np.zeros((40, 40), np.uint8))), ("b.png", png(np.zeros((50, 50), np.uint8)))], "different sizes"),
     ],

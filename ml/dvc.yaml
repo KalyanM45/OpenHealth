@@ -1,10 +1,49 @@
 # dvc repro              rebuild whatever a change affects
 # dvc metrics diff       compare with the last commit
 vars:
-  - clinical: [heart-disease, diabetes, breast-cancer, liver-disease, parkinsons]
-  - stacks: [brain-tumor]
+  - clinical: [heart-disease, diabetes, breast-cancer, liver-disease, parkinsons, spine, hepatitis-c, thyroid-function,
+               kidney-disease, stroke-risk, appendicitis, fetal-health, maternal-risk, sepsis, pcos]
+  - stacks: [brain-tumor, brain-bleed, multiple-sclerosis, liver-tumour, covid-ct, kidney-tumour]
+  - collections: [bowel-polyp, breast-lump, fracture, dental]
+  - signals: [arrhythmia, epilepsy]
+  - albums: [pneumonia, malaria, skin, knee-arthritis, retina, leukaemia, mpox, foot-ulcer, nails, sickle-cell, ear-infection,
+             sore-throat, cervical, thyroid-nodule, tuberculosis, kidney-stone, anaemia]
 
 stages:
+  signal-train:
+    foreach: ${signals}
+    do:
+      cmd: python -m openhealth_ml.signals ${item}
+      deps:
+        - openhealth_ml/signals.py
+        - openhealth_ml/train.py
+        - openhealth_ml/measures.py
+        - ../backend/app/signals/readers.py
+        - ../backend/app/signals/recording.py
+      params:
+        - seed
+        - target_sensitivity
+        - drift
+      outs:
+        - models/${item}
+      metrics:
+        - metrics/${item}.json:
+            cache: false
+
+  signal-report:
+    foreach: ${signals}
+    do:
+      cmd: python -m openhealth_ml.report ${item}
+      deps:
+        - openhealth_ml/report.py
+        - decisions.yaml
+        - models/${item}
+      params:
+        - image_gates.${item}
+      outs:
+        - reports/${item}:
+            cache: false
+
   ingest:
     foreach: ${clinical}
     do:
@@ -16,6 +55,18 @@ stages:
       outs:
         - data/processed/${item}.csv
 
+  explore:
+    foreach: ${clinical}
+    do:
+      cmd: python -m openhealth_ml.explore ${item}
+      deps:
+        - openhealth_ml/explore.py
+        - openhealth_ml/figures.py
+        - data/processed/${item}.csv
+      outs:
+        - reports/${item}/data:
+            cache: false
+
   train:
     foreach: ${clinical}
     do:
@@ -24,6 +75,10 @@ stages:
         - openhealth_ml/train.py
         - openhealth_ml/tracking.py
         - ../backend/app/monitoring/drift.py
+        - openhealth_ml/measures.py
+        - openhealth_ml/playbook.py
+        - ../backend/app/detectors/derived.py
+        - ../backend/app/detectors/preparation.py
         - data/processed/${item}.csv
       params:
         - seed
@@ -42,11 +97,13 @@ stages:
       cmd: python -m openhealth_ml.vision prepare ${item}
       deps:
         - openhealth_ml/vision.py
+        - openhealth_ml/detection.py
       params:
         - seed
         - vision.test_patients
         - vision.val_patients
         - vision.min_lesion_pixels
+        - vision_for
       outs:
         - data/stacks/${item}
 
@@ -60,6 +117,7 @@ stages:
       params:
         - seed
         - vision
+        - vision_for
       outs:
         - models/${item}/model.onnx
 
@@ -71,6 +129,7 @@ stages:
         - models/${item}/model.onnx
         - data/stacks/${item}
         - openhealth_ml/vision.py
+        - openhealth_ml/detection.py
         - openhealth_ml/tracking.py
         - ../backend/app/vision
       params:
@@ -82,3 +141,179 @@ stages:
       metrics:
         - metrics/${item}.json:
             cache: false
+
+  image-prepare:
+    foreach: ${collections}
+    do:
+      cmd: python -m openhealth_ml.images prepare ${item}
+      deps:
+        - openhealth_ml/images.py
+        - openhealth_ml/detection.py
+        - openhealth_ml/sources
+      params:
+        - seed
+      outs:
+        - data/images/${item}
+
+  image-train:
+    foreach: ${collections}
+    do:
+      cmd: python -m openhealth_ml.images train ${item}
+      deps:
+        - data/images/${item}
+      params:
+        - seed
+        - images.${item}
+      outs:
+        - models/${item}/model.onnx
+
+  image-evaluate:
+    foreach: ${collections}
+    do:
+      cmd: python -m openhealth_ml.images evaluate ${item}
+      deps:
+        - models/${item}/model.onnx
+        - data/images/${item}
+        - openhealth_ml/images.py
+        - openhealth_ml/tracking.py
+        - ../backend/app/vision
+      params:
+        - seed
+        - drift
+      outs:
+        - models/${item}/manifest.json
+        - models/${item}/samples
+      metrics:
+        - metrics/${item}.json:
+            cache: false
+
+  # Pictures that are sorted into kinds. Approaches, networks and settings compete; needs a GPU.
+  photo-prepare:
+    foreach: ${albums}
+    do:
+      cmd: python -m openhealth_ml.photos ${item}
+      deps:
+        - openhealth_ml/photos.py
+        - ../backend/app/vision/frames.py
+      params:
+        - seed
+      outs:
+        - data/photos/${item}
+
+  photo-train:
+    foreach: ${albums}
+    do:
+      cmd: python -m openhealth_ml.photo_train ${item}
+      deps:
+        - openhealth_ml/photo_train.py
+        - openhealth_ml/photo_playbook.py
+        - openhealth_ml/measures.py
+        - ../backend/app/vision/sorter.py
+        - data/photos/${item}
+      params:
+        - seed
+        - target_sensitivity
+        - drift
+        - photo_search
+      outs:
+        - models/${item}
+      metrics:
+        - metrics/${item}.json:
+            cache: false
+
+  photo-report:
+    foreach: ${albums}
+    do:
+      cmd: python -m openhealth_ml.report ${item}
+      deps:
+        - openhealth_ml/report.py
+        - decisions.yaml
+        - models/${item}
+      params:
+        - image_gates.${item}
+        - target_sensitivity
+      outs:
+        - reports/${item}:
+            cache: false
+
+  # One readable report per model, from the data to the limits.
+  report:
+    foreach: ${clinical}
+    do:
+      cmd: python -m openhealth_ml.report ${item}
+      deps:
+        - openhealth_ml/report.py
+        - openhealth_ml/figures.py
+        - decisions.yaml
+        - models/${item}
+        - reports/${item}/data
+      params:
+        - gates
+        - target_sensitivity
+      outs:
+        - reports/${item}/README.md:
+            cache: false
+        - reports/${item}/performance.png:
+            cache: false
+        - reports/${item}/importance.png:
+            cache: false
+
+  image-report:
+    foreach: [brain-tumor, bowel-polyp, breast-lump]
+    do:
+      cmd: python -m openhealth_ml.report ${item}
+      deps:
+        - openhealth_ml/report.py
+        - decisions.yaml
+        - models/${item}/manifest.json
+      params:
+        - vision
+        - images
+        - vision_gates
+        - image_gates
+      outs:
+        - reports/${item}/README.md:
+            cache: false
+
+  # The playbook: one experiment per topic, on every dataset that has the problem.
+  topic:
+    foreach:
+      - missing-values
+      - long-tails
+      - extreme-values
+      - uneven-groups
+      - repeated-information
+      - helpful-ratios
+      - which-algorithm
+      - few-people
+      - tuning
+    do:
+      cmd: python -m openhealth_ml.topics ${item}
+      deps:
+        - openhealth_ml/topics.py
+        - openhealth_ml/playbook.py
+        - ../backend/app/detectors/derived.py
+        - ../backend/app/detectors/preparation.py
+        - data/processed
+      outs:
+        - reports/playbook/${item}/results.json:
+            cache: false
+
+  playbook-pages:
+    cmd: python -m openhealth_ml.topics pages
+    deps:
+      - openhealth_ml/topics.py
+      - openhealth_ml/figures.py
+      - lessons.yaml
+      - reports/playbook/missing-values/results.json
+      - reports/playbook/long-tails/results.json
+      - reports/playbook/extreme-values/results.json
+      - reports/playbook/uneven-groups/results.json
+      - reports/playbook/repeated-information/results.json
+      - reports/playbook/helpful-ratios/results.json
+      - reports/playbook/which-algorithm/results.json
+      - reports/playbook/few-people/results.json
+      - reports/playbook/tuning/results.json
+    outs:
+      - reports/playbook/README.md:
+          cache: false

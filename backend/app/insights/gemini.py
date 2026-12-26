@@ -1,11 +1,12 @@
 """Gemini-backed insight provider using structured (JSON schema) output."""
 
 import asyncio
+from collections import Counter
 
 from app.core.exceptions import InsightGenerationError
 from app.core.logging import get_logger
 from app.domain.schemas import ClinicalInsight, DiseaseSpec, InsightResult, PatientContext, Prediction
-from app.insights.base import InsightProvider, TextWriter
+from app.insights.base import InsightProvider
 
 logger = get_logger("insights.gemini")
 
@@ -31,6 +32,11 @@ def build_prompt(spec: DiseaseSpec, prediction: Prediction, patient: PatientCont
     ]
     if prediction.frames:
         lines.append(f"Regions followed through the {prediction.frames.count}-slice scan: {len(prediction.tracks)}")
+    if t := prediction.trace:
+        kinds = Counter(m.kind for m in t.marks)
+        lines.append(f"Recording of {t.seconds:.0f} seconds: {t.marked} of {t.pieces} {spec.unit}s marked. The score is that share.")
+        lines += [f"Marked places: {', '.join(f'{k} {n}' for k, n in kinds.items())}"] if kinds else []
+        lines += [f"Pulse: {t.pulse} beats per minute"] if t.pulse else []
     if prediction.contributions:
         top = ", ".join(f"{c.label} {c.value:g} (typical {c.typical:g})" for c in prediction.contributions[:5])
         lines.append(f"Values that moved the score most: {top}")
@@ -79,31 +85,3 @@ class GeminiInsightProvider(InsightProvider):
             raise InsightGenerationError("The insight model returned an unusable response", details={"reason": str(exc)}) from exc
         logger.info("Generated insights", extra={"disease": spec.id, "label": prediction.label.key, "model": self.model})
         return InsightResult(insight=insight, source="llm", provider=f"gemini:{self.model}")
-
-
-class GeminiWriter(TextWriter):
-    """Plain-text answers for the Ask tool."""
-
-    def __init__(self, api_key: str, model: str, timeout_seconds: float) -> None:
-        from google import genai
-
-        self._client = genai.Client(api_key=api_key)
-        self.model = model
-        self.timeout_seconds = timeout_seconds
-
-    async def write(self, instructions: str, prompt: str) -> str:
-        from google.genai import types
-
-        config = types.GenerateContentConfig(system_instruction=instructions, temperature=0.2)
-        try:
-            response = await asyncio.wait_for(
-                self._client.aio.models.generate_content(model=self.model, contents=prompt, config=config),
-                timeout=self.timeout_seconds,
-            )
-        except TimeoutError as exc:
-            raise InsightGenerationError("The language model timed out") from exc
-        except Exception as exc:
-            raise InsightGenerationError("The language model failed") from exc
-        if not response.text:
-            raise InsightGenerationError("The language model returned nothing")
-        return response.text.strip()

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { useBodyView } from "../components/Shell";
-import { List, Notice } from "../components/ui";
-import { GUIDES, emergencyNumber, type Guide } from "../firstAid";
+import { flushSync } from "react-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { SideChat } from "../components/Chat";
+import { List, Notice, Swap } from "../components/ui";
+import { GUIDES, URGENT, aidPath, emergencyNumber, guidesFor, type Guide } from "../firstAid";
 
 const BEATS_PER_MINUTE = 110;
 
@@ -47,85 +48,160 @@ function Beat() {
   return (
     <p className="beat">
       <button type="button" className="button" aria-pressed={on} onClick={() => setOn(!on)}>
-        {on ? "Stop the beat" : "Start the beat"}
+        <Swap on={on}>{["Start the beat", "Stop the beat"]}</Swap>
       </button>
-      <span>{on ? <b key={count}>{count || ""}</b> : `Push on every click, ${BEATS_PER_MINUTE} a minute.`}</span>
+      <span>{on ? <b key={count}>{count || ""}</b> : `${BEATS_PER_MINUTE} a minute`}</span>
     </p>
   );
 }
 
+/** The steps on the screen as text, for the chat. */
+const spoken = (g: Guide, steps: string[], never: string[] = [], who?: string) =>
+  [
+    `${g.name}${who ? `, ${who}` : ""}. ${g.signs}`,
+    g.call === "now" ? "Call the ambulance first." : g.call === "if" ? `Call the ambulance if ${g.callIf}.` : "",
+    ...steps.map((s, i) => `${i + 1}. ${s}`),
+    ...never,
+    ...(g.also ?? []).flatMap((a) => [a.title, ...a.steps]),
+    ...(g.after ?? []),
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+/** One step large, the others in reach. Nothing is hidden: in an emergency a second look must not cost a click. */
 function Steps({ guide }: { guide: Guide }) {
-  useBodyView(guide.organ);
+  const [params, setParams] = useSearchParams();
+  const young = params.has("young") ? guide.young : undefined;
+  const { steps, never, signs = guide.signs } = { ...guide, ...young };
+  const [step, setStep] = useState(0);
   const number = emergencyNumber();
+  const last = steps.length - 1;
+  const list = useRef<HTMLOListElement>(null);
+  // "Next" disappears with its step, so the keyboard and the screen reader are taken to the new one.
+  const next = (i: number) => {
+    flushSync(() => setStep(i));
+    list.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
+  };
+  const choose = (isYoung: boolean) => {
+    setStep(0);
+    setParams(isYoung ? { young: "" } : {}, { replace: true });
+  };
   return (
     <div className="page aid">
-      <p>
-        <Link to="/first-aid">All first aid</Link>
-      </p>
-      <h1>{guide.name}</h1>
-      <p className="lede">{guide.signs}</p>
-      {guide.call === "now" && (
-        <a className="button call" href={`tel:${number}`}>
-          Call {number} now
-        </a>
-      )}
-      {guide.call === "if" && (
-        <p className="call-if">
-          <a href={`tel:${number}`}>Call {number}</a> if {guide.callIf}.
+      <header>
+        <p>
+          <Link to="/first-aid">First aid</Link>
         </p>
-      )}
-      <ol className="steps">
-        {guide.steps.map((s) => (
-          <li key={s}>{s}</li>
-        ))}
-      </ol>
-      {guide.beat && <Beat />}
-      {guide.never && (
-        <section className="warning">
-          <h2>Do not</h2>
-          <ul>
-            {guide.never.map((n) => (
-              <li key={n}>{n}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {guide.also?.map((a) => (
-        <section key={a.title}>
-          <h2>{a.title}</h2>
-          {a.steps.length > 1 ? <List items={a.steps} ordered /> : <p>{a.steps[0]}</p>}
-        </section>
-      ))}
+        <h1>{guide.name}</h1>
+        <p>{signs}</p>
+        {guide.call !== "rarely" && (
+          <a className={`call${guide.call === "now" ? " now" : ""}`} href={`tel:${number}`}>
+            <strong>Call {number}</strong> <span>{guide.call === "now" ? "now" : `if ${guide.callIf}`}</span>
+          </a>
+        )}
+        {guide.beat && <Beat />}
+      </header>
+      <div>
+        {guide.young && (
+          <p className="who" role="group" aria-label="Who needs help">
+            <button type="button" className="button quiet" aria-pressed={!young} onClick={() => choose(false)}>
+              {guide.young.name.startsWith("Child") ? "Adult" : "Adult or child"}
+            </button>
+            <button type="button" className="button quiet" aria-pressed={!!young} onClick={() => choose(true)}>
+              {guide.young.name}
+            </button>
+          </p>
+        )}
+        <ol className="steps" ref={list}>
+          {steps.map((s, i) => (
+            <li key={s} className={i === step ? "now" : i < step ? "done" : ""}>
+              <button type="button" aria-current={i === step ? "step" : undefined} onClick={() => setStep(i)}>
+                {s}
+              </button>
+              {/start CPR/.test(s) && guide.id !== "cpr" && (
+                <Link className="button start-cpr" to={`/first-aid/cpr${young ? "?young" : ""}`}>
+                  Start CPR
+                </Link>
+              )}
+              {i === step && i < last && (
+                <button type="button" className="button" onClick={() => next(i + 1)}>
+                  Next
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+        {never && (
+          <section className="never">
+            <h2>Do not</h2>
+            <List items={never} />
+          </section>
+        )}
+        {!young &&
+          guide.also?.map((a) => (
+            <section key={a.title} className="also">
+              <h2>{a.title}</h2>
+              {a.steps.length > 1 ? <List items={a.steps} ordered /> : <p>{a.steps[0]}</p>}
+            </section>
+          ))}
+        {guide.after && (
+          <section className="also">
+            <h2>Afterwards</h2>
+            <List items={guide.after} />
+          </section>
+        )}
+        <SideChat
+          quiet
+          context={{ kind: "first-aid", id: guide.id, text: spoken(guide, steps, never, young?.name) }}
+          title="Ask about this"
+          starters={["I am alone", "It is not working", "When is it safe to stop?"]}
+        />
+      </div>
     </div>
   );
 }
 
+const row = (g: Guide, asked?: string) => (
+  <li key={g.id}>
+    <Link to={aidPath(g, asked)}>{g.name}</Link>
+  </li>
+);
+
 function Choose() {
+  const navigate = useNavigate();
   const [query, setQuery] = useState("");
-  const [over, setOver] = useState("Heart");
-  useBodyView(over);
-  const q = query.trim().toLowerCase();
-  const found = GUIDES.filter((g) => `${g.name} ${g.words ?? ""} ${g.signs}`.toLowerCase().includes(q));
+  const typed = query.trim().length > 1;
+  const number = emergencyNumber();
+  const found = typed ? guidesFor(query) : [];
   return (
-    <div className="page">
-      <h1>What has happened?</h1>
-      <label className="filter">
-        <span>Find it</span>
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Burn, fit, snake" />
-      </label>
-      <ul className="choices">
-        {found.map((g) => (
-          <li key={g.id} onPointerEnter={() => setOver(g.organ)}>
-            <Link to={`/first-aid/${g.id}`} onFocus={() => setOver(g.organ)}>
-              <strong>{g.name}</strong>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {!found.length && (
-        <p role="status">
-          Nothing matches. If someone is in danger, call <a href={`tel:${emergencyNumber()}`}>{emergencyNumber()}</a>.
-        </p>
+    <div className="page aids">
+      <h1 className="sr-only">First aid</h1>
+      <form
+        role="search"
+        className="aids-head"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (found.length) navigate(aidPath(found[0], query));
+        }}
+      >
+        <input type="search" aria-label="What has happened" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="What happened?" />
+        <a className="number" href={`tel:${number}`} aria-label={`Call ${number}`}>
+          <small>Call</small> {number}
+        </a>
+      </form>
+      {found.length > 0 ? (
+        <ul className="urgent">{found.slice(0, 6).map((g) => row(g, query))}</ul>
+      ) : (
+        <>
+          {typed && (
+            <p role="status">
+              Nothing fits “{query.trim()}”. If it looks serious, <a href={`tel:${number}`}>call {number}</a>. Or{" "}
+              <Link to={`/ask?q=${encodeURIComponent(query.trim())}`}>ask about it</Link>.
+            </p>
+          )}
+          <ul className="urgent">{GUIDES.filter((g) => URGENT.includes(g.id)).map((g) => row(g))}</ul>
+          <ul className="lesser">{GUIDES.filter((g) => !URGENT.includes(g.id)).map((g) => row(g))}</ul>
+        </>
       )}
     </div>
   );

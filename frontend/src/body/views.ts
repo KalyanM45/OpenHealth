@@ -41,7 +41,7 @@ export const VIEWS: Record<string, OrganView> = {
   Cervix: { show: ["uterus"], turn: 1.2, lift: 0.1, sex: "female", room: 1.4 },
   Prostate: { show: ["prostate", "bladder"], turn: 0.7, lift: 0.2, room: 1.6 },
   Bladder: { show: ["bladder", "kidneys"], turn: 0.3, lift: 0.1 },
-  Blood: { show: ["arteries", "veins", "heart", "heart-arteries", "heart-veins"], turn: 0.3 },
+  Blood: { show: ["arteries", "veins", "heart", "heart-arteries", "heart-veins"], turn: 0.3, spot: [0.27, 0.62] },
   Skin: { show: ["skin"], turn: 0.75, lift: 0.12, spot: [0.23, 0.46], aside: 0.17 },
   Knees: { show: ["legs"], turn: 0.5, spot: [0.72, 0.5] },
   Bones: { show: ["legs", "pelvis", "spine"], turn: 0.45, spot: [0.6, 1.0] },

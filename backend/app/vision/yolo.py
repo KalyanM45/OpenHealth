@@ -50,5 +50,5 @@ class YoloDetector:
             )
             x1, y1, x2, y2 = np.clip(corners, 0, 1).tolist()
             if x2 > x1 and y2 > y1:
-                found.append(Detection(frame, (x1, y1, x2, y2), float(scores[i])))
+                found.append(Detection(frame, (x1, y1, x2, y2), float(scores[i]), tuple(raw[i, 4:].tolist())))
         return found

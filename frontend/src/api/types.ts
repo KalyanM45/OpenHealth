@@ -1,6 +1,6 @@
 // Mirrors backend/app/domain/schemas.py and backend/app/monitoring/service.py
 
-export type Modality = "stack" | "image" | "tabular";
+export type Modality = "stack" | "image" | "tabular" | "signal";
 
 export interface ClassLabel {
   key: string;
@@ -45,6 +45,8 @@ export interface Condition {
   modality: Modality;
   description: string;
   image_hint: string | null;
+  /** What one picture of the input is called. */
+  unit: "slice" | "frame" | "image" | "beat" | "second";
   finding: string | null;
   classes: ClassLabel[];
   features: FeatureField[];
@@ -81,6 +83,8 @@ export interface FindingTrack {
   last: number;
   largest: number;
   boxes: FrameBox[];
+  /** What it resembles, when the model can tell kinds apart. */
+  kind: string | null;
 }
 
 export interface Contribution {
@@ -89,6 +93,26 @@ export interface Contribution {
   value: number;
   typical: number;
   effect: number;
+}
+
+export interface TraceMark {
+  /** Seconds from the beginning. */
+  start: number;
+  end: number;
+  kind: string;
+  score: number;
+}
+
+/** A recording as it is drawn, and what was marked in it. */
+export interface Trace {
+  rate: number;
+  seconds: number;
+  points: number[];
+  /** How many beats or seconds were judged. */
+  pieces: number;
+  marked: number;
+  pulse: number | null;
+  marks: TraceMark[];
 }
 
 export interface Prediction {
@@ -100,6 +124,11 @@ export interface Prediction {
   contributions: Contribution[];
   tracks: FindingTrack[];
   frames: { count: number; width: number; height: number; step: number } | null;
+  trace?: Trace | null;
+  /** For models that sort pictures: every kind it knows, the shown one first. */
+  kinds: { name: string; share: number; flagged: boolean }[];
+  /** Rows of 0 to 1: how much each part of the picture spoke for the first kind. */
+  heat: number[][];
 }
 
 export interface Insight {
@@ -124,6 +153,8 @@ export interface AnalysisJob {
   status: "queued" | "running" | "succeeded" | "failed";
   stage: "queued" | "detecting" | "generating_insights" | "done";
   created_at: string;
+  /** The example it was made from. Empty for someone's own input. */
+  sample?: string | null;
   input_summary: { type?: string; values?: Record<string, string>; frames?: number };
   result: { prediction: Prediction; insights: { insight: Insight; source: "llm" | "knowledge_base"; disclaimer: string } } | null;
   error: { code: string; message: string } | null;
@@ -158,6 +189,11 @@ export interface Medicine {
     url: string;
     parts: { title: string; text: string }[];
   } | null;
+  /** Names like the one typed, when nothing was found under it. */
+  close: string[];
+  /** Several medicines at once, that are not sold as one product. */
+  several: string[];
+  mentions: { medicine: string; about: string; text: string }[];
 }
 
 export interface PhotoReading {
@@ -176,7 +212,41 @@ export interface Answer {
     sections: { heading: string; body: (string | string[])[]; asked: boolean }[];
   } | null;
   others: string[];
-  written: string | null;
+}
+
+/** What the person is looking at while they ask. */
+export interface ChatContext {
+  kind: "result" | "check" | "food" | "medicine" | "first-aid" | "none";
+  id?: string;
+  text?: string;
+}
+
+export interface ChatRequest {
+  messages: { role: "user" | "assistant"; text: string }[];
+  context: ChatContext;
+  images: string[];
+}
+
+export interface WebPage {
+  title: string;
+  url: string;
+  site: string;
+}
+
+export type ChatEvent =
+  | { type: "start"; answer: Answer }
+  | { type: "model"; model: string; sent_to: string | null }
+  | { type: "text"; text: string }
+  | { type: "searching" }
+  | { type: "pages"; pages: WebPage[] }
+  | { type: "no_model" | "unfinished" | "done" };
+
+/** Which model answers, and which company receives what is typed. No company means it stays on this computer. */
+export interface ChatStatus {
+  model: string | null;
+  sent_to: string | null;
+  /** Whether the model can search the web. */
+  web?: boolean;
 }
 
 export interface Diet {
@@ -190,9 +260,13 @@ export interface Food {
   group: string;
   why: string[];
   fdc_id: number;
+  /** Everyday words that also find it, such as "fish" for salmon. */
+  tags?: string[];
 }
 
 export interface DietPlan extends Diet {
+  /** What was left out, such as "fish". */
+  without?: string[];
   notes: string[];
   choose: Food[];
   limit: Food[];

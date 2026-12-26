@@ -15,6 +15,7 @@ class Detection:
     frame: int
     box: tuple[float, float, float, float]  # x1, y1, x2, y2 as fractions of the frame
     score: float
+    kinds: tuple[float, ...] = ()  # strength per class, for models that tell kinds of finding apart
 
 
 @dataclass

@@ -1,8 +1,15 @@
+import io
+import json
+
+import numpy as np
 import pytest
 from httpx import AsyncClient
+from PIL import Image
 
 from app.detectors.catalog import DEFINITIONS
-from tests.conftest import HEALTHY, png, slices, wait_for_job, zipped
+from app.models.registry import LoadedModel
+from app.vision.tracking import Detection
+from tests.conftest import HEALTHY, png, slices, wait_for_job, with_corner, zipped
 
 API = "/api/v1"
 
@@ -57,6 +64,15 @@ async def test_sample_scan(client: AsyncClient) -> None:
     created = (await client.post(f"{API}/analyses/sample", json=body)).json()
     assert (await wait_for_job(client, created["job"]["id"]))["status"] == "succeeded"
     assert (await client.post(f"{API}/analyses/sample", json=body | {"sample": "../../x"})).status_code == 422
+
+
+async def test_sample_preview_shows_square_frames_side_by_side(client: AsyncClient) -> None:
+    preview = await client.get(f"{API}/diseases/brain-tumor/samples/patient-1")
+    assert preview.headers["content-type"] == "image/jpeg"
+    with Image.open(io.BytesIO(preview.content)) as sheet:
+        assert sheet.height == 320
+        assert sheet.width % 320 == 0 and sheet.width > 320
+    assert (await client.get(f"{API}/diseases/brain-tumor/samples/nothing")).status_code == 404
 
 
 async def test_upload_limit_and_wrong_input_type(client: AsyncClient) -> None:
@@ -115,3 +131,97 @@ async def test_metrics(client: AsyncClient) -> None:
     await check_values(client)
     text = (await client.get("/metrics")).text
     assert 'disease="heart-disease"' in text
+
+
+# ------------------------------------------------------------------- photos and footage
+
+
+class ColourModel:
+    """Stands in for a detector that sees colour and tells two kinds of finding apart."""
+
+    def __init__(self, serious: float) -> None:
+        self.serious = serious
+        self.shapes: list[tuple[int, ...]] = []
+
+    def detect(self, frame: int, image: np.ndarray, min_score: float) -> list[Detection]:
+        self.shapes.append(image.shape)
+        return [Detection(frame, (0.2, 0.2, 0.5, 0.5), 0.8, (0.8 * (1 - self.serious), 0.8 * self.serious))]
+
+
+def _install(client, disease_id: str, model: ColourModel, **extra) -> None:
+    models = client.container.models
+    manifest = {"version": "v1", "threshold": 0.4, "keep_threshold": 0.2, "reference": {}, **extra}
+    folder = models.root / disease_id
+    folder.mkdir()
+    (folder / "champion.json").write_text(json.dumps({"version": "v1", "previous": None}))
+    models._loaded[disease_id] = LoadedModel(disease_id, "v1", manifest, model)
+
+
+@pytest.mark.parametrize(("serious", "key"), [(0.9, "malignant"), (0.1, "benign")])
+async def test_a_lump_is_marked_and_named_by_what_it_resembles(client, serious, key):
+    _install(client, "breast-lump", ColourModel(serious), serious_from=0.5)
+    files = [("files", ("scan.png", png(with_corner(np.full((64, 80), 90, np.uint8)))))]
+    created = await client.post("/api/v1/analyses/stack", data={"disease_id": "breast-lump"}, files=files)
+    job = await wait_for_job(client, created.json()["job"]["id"])
+    prediction = job["result"]["prediction"]
+    assert prediction["label"]["key"] == key
+    assert prediction["tracks"][0]["kind"] == prediction["label"]["name"]
+    assert "doctor" in " ".join(job["result"]["insights"]["insight"]["next_steps"])
+
+
+async def test_an_image_condition_takes_one_image(client):
+    _install(client, "breast-lump", ColourModel(0.1), serious_from=0.5)
+    files = [("files", (f"{i}.png", png(np.full((64, 64), 90, np.uint8)))) for i in range(2)]
+    created = await client.post("/api/v1/analyses/stack", data={"disease_id": "breast-lump"}, files=files)
+    assert created.status_code == 422
+
+
+async def test_footage_keeps_its_colour_for_the_model_and_the_viewer(client):
+    model = ColourModel(0.5)
+    _install(client, "bowel-polyp", model, min_track=3)
+    red = np.zeros((64, 64, 3), np.uint8)
+    red[..., 0] = 220
+    files = [("files", (f"{i}.png", png(with_corner(red)))) for i in range(4)]
+    created = await client.post("/api/v1/analyses/stack", data={"disease_id": "bowel-polyp"}, files=files)
+    job = await wait_for_job(client, created.json()["job"]["id"])
+    assert model.shapes[0] == (64, 64, 3)
+    assert len(job["result"]["prediction"]["tracks"]) == 1
+    frame = await client.get(f"/api/v1/analyses/{job['id']}/frames/0")
+    r, g, b = Image.open(io.BytesIO(frame.content)).getpixel((32, 32))
+    assert r > 180 and g < 60 and b < 60
+
+
+class StubSorter:
+    """Three kinds. The top left corner speaks for whichever the test asks for."""
+
+    def __init__(self, kind: int) -> None:
+        self.kind = kind
+
+    def maps(self, image):
+        assert image.ndim == 2  # X-rays are read without colour
+        maps = np.zeros((3, 7, 7), np.float32)
+        maps[self.kind, 0, 0] = 200
+        return maps
+
+
+SORTS = {
+    "kinds": [
+        {"key": "normal", "name": "Clear lungs", "flagged": False},
+        {"key": "virus", "name": "Viral pneumonia", "flagged": True},
+        {"key": "bacteria", "name": "Bacterial pneumonia", "flagged": True},
+    ],
+    "calibration": {"scale": 1.0, "shift": [0.0, 0.0, 0.0]},
+}
+
+
+@pytest.mark.parametrize(("kind", "label"), [(0, "normal"), (1, "virus"), (2, "bacteria")])
+async def test_a_sorted_picture_says_what_it_resembles_and_why(client: AsyncClient, kind: int, label: str) -> None:
+    _install(client, "pneumonia", StubSorter(kind), **SORTS)
+    files = [("files", ("xray.png", png(slices()[0])))]
+    created = await client.post(f"{API}/analyses/stack", data={"disease_id": "pneumonia"}, files=files)
+    prediction = (await wait_for_job(client, created.json()["job"]["id"]))["result"]["prediction"]
+    assert prediction["label"]["key"] == label and prediction["label"]["is_normal"] == (kind == 0)
+    assert prediction["kinds"][0]["name"] == SORTS["kinds"][kind]["name"] and prediction["kinds"][0]["share"] > 0.9
+    assert sum(k["share"] for k in prediction["kinds"]) == pytest.approx(1, abs=0.001)
+    assert prediction["heat"][0][0] == 1 and sum(map(sum, prediction["heat"])) == 1
+    assert prediction["tracks"] == []

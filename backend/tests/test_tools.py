@@ -5,8 +5,6 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from app.core.exceptions import InsightGenerationError
-from app.insights.base import TextWriter
 from app.tools import ask, food, medicines
 
 GUIDES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "firstAid.ts"
@@ -61,42 +59,36 @@ def test_every_emergency_has_a_guide():
     assert {guide for _, guide in ask.EMERGENCIES} <= ids
 
 
-class StubWriter(TextWriter):
-    def __init__(self, reply: str | Exception) -> None:
-        self.reply = reply
-        self.prompts: list[str] = []
-
-    async def write(self, instructions: str, prompt: str) -> str:
-        self.prompts.append(prompt)
-        if isinstance(self.reply, Exception):
-            raise self.reply
-        return self.reply
-
-
-async def test_crisis_is_never_sent_to_a_language_model(client):
-    writer = client.container.ask.writer = StubWriter("Short answer.")
-    body = (await client.post("/api/v1/ask", json={"question": "I want to die, I have depression"})).json()
-    assert body["crisis"] is True
-    assert body["written"] is None
-    assert writer.prompts == []
-
-
-async def test_written_answer_uses_the_page_and_survives_failure(client):
-    writer = client.container.ask.writer = StubWriter("Short answer.")
-    assert (await client.post("/api/v1/ask", json={"question": "migraine"})).json()["written"] == "Short answer."
-    assert "What causes migraines?" in writer.prompts[0]
-
-    client.container.ask.writer = StubWriter(InsightGenerationError("down"))
-    body = (await client.post("/api/v1/ask", json={"question": "migraine"})).json()
-    assert body["written"] is None
-    assert body["topic"]["title"] == "Migraine"
-
-
 # ------------------------------------------------------------------------ food
 
 
 def names(foods):
     return {f.name for f in foods}
+
+
+def test_one_food_guide_for_two_conditions():
+    pressure, both = FOOD.plan_for("blood-pressure"), FOOD.plan_for("blood-pressure,diabetes")
+    # Good for blood pressure, but too sweet for diabetes.
+    assert "Dried apricots" in names(pressure.choose) and "Dried apricots" in names(both.limit)
+    assert not names(both.choose) & names(FOOD.plan_for("diabetes").limit)
+    assert not names(both.choose) & names(pressure.limit)
+    assert both.name == "High blood pressure + Diabetes"
+
+
+def test_every_pair_of_conditions_leaves_something_to_eat():
+    ids = list(FOOD.diets)
+    for a in ids:
+        for b in ids:
+            assert len(FOOD.plan_for(f"{a},{b}").choose) >= 5, (a, b)
+
+
+def test_leaves_out_what_someone_does_not_eat():
+    plan = FOOD.plan_for("heart", "fish,nuts,<script>")
+    assert plan.without == ["fish", "nuts"]
+    left = names(plan.choose) | names(plan.limit)
+    assert not left & {"Salmon", "Cod", "Almonds", "Salted peanuts"} and "Lentils" in left
+    known = {f["name"] for f in FOOD.foods}
+    assert set().union(*food.LEFT_OUT.values()) <= known
 
 
 def test_food_guides_make_sense():
@@ -211,8 +203,24 @@ async def test_suggestions(client):
 
 async def test_logs_never_hold_what_was_asked(client, labels, caplog):
     caplog.set_level("DEBUG", logger="openhealth")
-    await client.post("/api/v1/ask", json={"question": "migraine symptoms"})
+    await client.post("/api/v1/chat", json={"messages": [{"role": "user", "text": "migraine symptoms"}]})
     await client.get("/api/v1/medicines", params={"name": "ibuprofen"})
     logged = " ".join(str(r.__dict__) for r in caplog.records if r.name.startswith("openhealth")).lower()
-    assert "question answered" in logged and "medicine looked up" in logged
+    assert "chat answered" in logged and "medicine looked up" in logged
     assert "migraine" not in logged and "ibuprofen" not in logged
+
+
+async def test_two_medicines_show_what_their_labels_say_about_each_other(labels, service):
+    _, results = labels
+    warns = ["Bleeding is more likely with warfarin."]
+    results['"ibuprofen"'] = [product("HUMAN PRESCRIPTION DRUG", ["IBUPROFEN"], drug_interactions=warns)]
+    results['"warfarin"'] = [product("HUMAN PRESCRIPTION DRUG", ["WARFARIN"], warnings=["Can cause bleeding."])]
+    found = await service.look_up("ibuprofen and warfarin")
+    assert found.several == ["ibuprofen", "warfarin"]
+    assert [(m.medicine, m.about) for m in found.mentions] == [("ibuprofen", "warfarin")]
+    assert "Bleeding" in found.mentions[0].text
+
+
+async def test_a_misspelled_medicine_is_suggested(labels, service):
+    found = await service.look_up("ibuprofne")
+    assert found.ingredients == [] and "ibuprofen" in found.close

@@ -78,11 +78,18 @@ class BrightSpotModel:
 def slices(count: int = 12, spot: range = range(4, 9), size: int = 64) -> list[np.ndarray]:
     frames = []
     for i in range(count):
-        image = np.full((size, size), 40, np.uint8)
+        image = with_corner(np.full((size, size), 40, np.uint8))
         if i in spot:
             image[16:32, 32:48] = 255
         frames.append(image)
     return frames
+
+
+def with_corner(image: np.ndarray) -> np.ndarray:
+    """A plain picture with something in it, since plain ones are refused."""
+    image = image.copy()
+    image[:8, :8] = 150
+    return image
 
 
 def png(image: np.ndarray) -> bytes:
@@ -126,6 +133,9 @@ def settings(tmp_path: Path, registry_dir: Path) -> Settings:
         data_dir=tmp_path / "data",
         log_dir=None,
         gemini_api_key=None,
+        nvidia_api_key=None,
+        ollama_url=None,
+        web_search_key=None,
         queue_workers=2,
         queue_max_size=10,
         job_timeout_seconds=10,

@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from app.api.routes import analyses, ask, diseases, food, medicines, system
+from app.api.routes import analyses, chat, diseases, food, medicines, system
 from app.container import Container
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
@@ -67,7 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request_id_var.reset(token)
 
     register_exception_handlers(app)
-    for routes in (system, diseases, analyses, medicines, ask, food):
+    for routes in (system, diseases, analyses, medicines, chat, food):
         app.include_router(routes.router, prefix="/api/v1")
 
     @app.get("/metrics", include_in_schema=False)

@@ -29,7 +29,9 @@ class AnalysisService:
         self.store = store
         self.insights = insights
 
-    async def submit(self, disease_id: str, payload: Any, patient: PatientContext | None = None) -> AnalysisJob:
+    async def submit(
+        self, disease_id: str, payload: Any, patient: PatientContext | None = None, sample: str | None = None
+    ) -> AnalysisJob:
         detector = self.detectors.get(disease_id)
         # Fail fast on bad input so the client gets a 422 rather than a failed job.
         detector.validate(payload)
@@ -40,6 +42,7 @@ class AnalysisService:
             created_at=_now(),
             input_summary=detector.summarize_input(payload),
             patient=patient,
+            sample=sample,
         )
         await self.store.add(job)
         try:

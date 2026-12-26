@@ -1,0 +1,22 @@
+{
+  "roc_auc": 0.9998,
+  "sensitivity": 0.9652,
+  "specificity": 1.0,
+  "pr_auc": 0.9991,
+  "ppv": 1.0,
+  "npv": 0.9914,
+  "f1": 0.9823,
+  "f2": 0.972,
+  "mcc": 0.9782,
+  "accuracy": 0.993,
+  "balanced_accuracy": 0.9826,
+  "brier": 0.0058,
+  "brier_skill": 0.9636,
+  "log_loss": 0.0239,
+  "net_benefit": 0.193,
+  "calibration_slope": 2.671,
+  "expected_observed": 1.015,
+  "stretch_sensitivity": 1.0,
+  "stretch_specificity": 1.0,
+  "pieces_found": 1.0
+}

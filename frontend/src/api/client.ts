@@ -1,4 +1,4 @@
-import type { AnalysisJob, Answer, Catalog, Condition, Diet, DietPlan, Medicine, ModelHealth, PhotoReading } from "./types";
+import type { AnalysisJob, Catalog, ChatEvent, ChatRequest, ChatStatus, Condition, Diet, DietPlan, Medicine, ModelHealth, PhotoReading } from "./types";
 import { logger } from "../utils/logger";
 
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "/api/v1";
@@ -26,28 +26,41 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${BASE}${path}`, init);
-  } catch {
+  } catch (e) {
+    if (init?.signal?.aborted) throw e;
     logger.warn("Server not reachable");
     throw new ApiError("OpenHealth's server is not responding. Start the backend, then try again.", 0, "network_error");
   }
-  const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const err = body?.error;
+    const err = (await response.json().catch(() => null))?.error;
     // The id finds the same request in the server's logs. The path is left out because it can hold what was typed.
     logger.warn("Request failed", { status: response.status, code: err?.code, requestId: err?.request_id });
-    throw new ApiError(
-      err?.message ?? `Request failed (${response.status})`,
-      response.status,
-      err?.code ?? "http_error",
-      err?.details ?? {},
-      err?.request_id,
-    );
+    throw new ApiError(err?.message ?? `Request failed (${response.status})`, response.status, err?.code ?? "http_error", err?.details ?? {}, err?.request_id);
   }
-  return body as T;
+  return response;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await send(path, init)).json().catch(() => null) as Promise<T>;
+}
+
+/** Server-sent events, one by one as they arrive. */
+async function* events<T>(response: Response): AsyncGenerator<T> {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let held = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    held += decoder.decode(value, { stream: true });
+    const whole = held.split("\n\n");
+    held = whole.pop()!;
+    for (const event of whole) if (event.startsWith("data: ")) yield JSON.parse(event.slice(6)) as T;
+  }
 }
 
 interface Created {
@@ -65,6 +78,8 @@ const path = (id: string) => `/analyses/${encodeURIComponent(id)}`;
 export const api = {
   catalog: () => request<Catalog>("/catalog"),
   condition: (id: string) => request<Condition>(`/diseases/${encodeURIComponent(id)}`),
+  /** Frames of an example side by side, as one picture of square tiles. */
+  sampleUrl: (id: string, sample: string) => `${BASE}/diseases/${encodeURIComponent(id)}/samples/${encodeURIComponent(sample)}`,
   monitoring: () => request<ModelHealth[]>("/monitoring"),
 
   analysis: (id: string) => request<AnalysisJob>(path(id)),
@@ -80,8 +95,7 @@ export const api = {
     return request<Created>("/analyses/stack", { method: "POST", body: form });
   },
   analyzeSample: (diseaseId: string, sample: string) => request<Created>("/analyses/sample", post({ disease_id: diseaseId, sample })),
-  analyzeValues: (diseaseId: string, values: Record<string, number>) =>
-    request<Created>("/analyses/tabular", post({ disease_id: diseaseId, values })),
+  analyzeValues: (diseaseId: string, values: Record<string, number>) => request<Created>("/analyses/tabular", post({ disease_id: diseaseId, values })),
 
   medicine: (name: string) => request<Medicine>(`/medicines?name=${encodeURIComponent(name)}`),
   medicineNames: (text: string) => request<string[]>(`/medicines/names?q=${encodeURIComponent(text)}`),
@@ -90,7 +104,12 @@ export const api = {
     form.append("file", file);
     return request<PhotoReading>("/medicines/photo", { method: "POST", body: form });
   },
-  ask: (question: string) => request<Answer>("/ask", post({ question })),
+  chatStatus: () => request<ChatStatus>("/chat"),
+  chat: async function* (body: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
+    yield* events<ChatEvent>(await send("/chat", { ...post(body), signal }));
+  },
   diets: () => request<Diet[]>("/food"),
-  diet: (id: string) => request<DietPlan>(`/food/${encodeURIComponent(id)}`),
+  /** One guide for several conditions: ids and `without` are lists with commas. */
+  diet: (ids: string, without = "") =>
+    request<DietPlan>(`/food/${ids.split(",").map(encodeURIComponent).join(",")}${without ? `?without=${encodeURIComponent(without)}` : ""}`),
 };

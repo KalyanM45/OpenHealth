@@ -1,98 +1,99 @@
+import { useMemo, useState } from "react";
 import { api } from "../api/client";
-import type { Condition, ModelHealth } from "../api/types";
-import { useBodyView } from "../components/Shell";
+import type { Condition, ModelCard, ModelHealth } from "../api/types";
 import { Loading, Notice } from "../components/ui";
 import { useAsync } from "../hooks/useAsync";
 import { at, pct } from "../utils/format";
 
-const MEASURES: Record<string, [key: string, label: string][]> = {
-  stack: [
-    ["patients_found", "Patients whose tumour was marked"],
-    ["sensitivity", "Tumour slices marked"],
-    ["specificity", "Clear slices left alone"],
-  ],
-  tabular: [
-    ["sensitivity", "People with it who were caught"],
-    ["specificity", "People without it who were cleared"],
-  ],
+/** The other measures worth showing, when a model has them. */
+const NAMES: Record<string, string> = {
+  roc_auc: "ROC AUC",
+  accuracy: "Accuracy",
+  f1: "F1",
+  ppv: "Precision",
+  brier: "Brier score",
+  patients_found: "Found, by patient",
+  videos_found: "Found, by video",
+  malignant_caught: "Cancers called suspicious",
+  benign_cleared: "Harmless lumps cleared",
+  kind_right: "Exact kind right",
 };
+/** Shares read best as percentages, the others as they are. */
+const PLAIN = new Set(["roc_auc", "brier", "f1"]);
 
-/** A forest plot row: the dot is the test result, the bar is where the true value probably lies. */
-function Measure({ label, value, range }: { label: string; value: number; range: [number, number] }) {
+type Ready = Condition & { model: ModelCard };
+const COLUMNS = { name: "Model", sensitivity: "Ill, found", specificity: "Healthy, cleared", people: "In the data" } as const;
+type Column = keyof typeof COLUMNS;
+const valueOf = (c: Ready, column: Column) => (column === "name" ? c.height : column === "people" ? c.model.people : c.model.metrics[column]);
+
+/** The dot is the test result, the bar where the true value probably lies. */
+function Dot({ value, range }: { value: number; range?: [number, number] }) {
   return (
-    <tr>
-      <th scope="row">{label}</th>
-      <td className="forest" title={`${pct(value)}, likely between ${pct(range[0])} and ${pct(range[1])}`}>
-        <i style={{ left: at(range[0]), width: at(range[1] - range[0]) }} />
-        <b style={{ left: at(value) }} />
-      </td>
-      <td className="num">{pct(value)}</td>
-      <td className="num range">
-        {pct(range[0])} to {pct(range[1])}
-      </td>
-    </tr>
+    <span className="dot">
+      <b>{pct(value).replace("over ", ">")}</b>
+      <span title={range && `95% interval ${pct(range[0])} to ${pct(range[1])}`}>
+        {range && <i style={{ left: at(range[0]), width: at(range[1] - range[0]) }} />}
+        <em style={{ left: at(value) }} />
+      </span>
+    </span>
   );
 }
 
-function Live({ health }: { health: ModelHealth }) {
-  if (!health.analyses) return <p>Not used yet.</p>;
-  const shifted = health.drift.filter((d) => d.status !== "stable");
+function Row({ condition: c, health }: { condition: Ready; health?: ModelHealth }) {
+  const m = c.model;
   return (
-    <>
-      <p>
-        Used {health.analyses} {health.analyses === 1 ? "time" : "times"}, flagged {pct(health.flag_rate ?? 0)}, usually takes{" "}
-        {health.median_ms! < 1000 ? `${Math.round(health.median_ms!)} ms` : `${(health.median_ms! / 1000).toFixed(1)} s`}.
-      </p>
-      <p>{health.confirmed ? `Matched the doctor's diagnosis in ${health.agreed} of ${health.confirmed} confirmed cases.` : "No confirmed diagnoses yet."}</p>
-      <p className={shifted.some((d) => d.status === "shifted") ? "flagged" : ""}>
-        {health.needed_for_drift > 0
-          ? `${health.needed_for_drift} more checks are needed before it can tell whether inputs still look like its training data.`
-          : shifted.length
-            ? `Inputs differ from its training data: ${shifted.map((d) => `${d.label} (PSI ${d.psi})`).join(", ")}.`
-            : "Recent inputs look like its training data."}
-      </p>
-    </>
-  );
-}
-
-function ModelEntry({ condition, health }: { condition: Condition; health?: ModelHealth }) {
-  const model = condition.model;
-  if (!model)
-    return (
-      <section className="model">
-        <h2>{condition.name}</h2>
-        <p>Switched off. Its model has not passed testing.</p>
-      </section>
-    );
-  return (
-    <section className="model">
-      <h2>{condition.name}</h2>
-      <table>
-        <tbody>
-          {MEASURES[condition.modality].map(([key, label]) => (
-            <Measure key={key} label={label} value={model.metrics[key]} range={model.ci95[key]} />
+    <details>
+      <summary>
+        <strong>{c.name}</strong>
+        <Dot value={m.metrics.sensitivity} range={m.ci95.sensitivity} />
+        <Dot value={m.metrics.specificity} range={m.ci95.specificity} />
+        <span className="people">{m.people.toLocaleString("en")}</span>
+      </summary>
+      <dl>
+        {Object.entries(NAMES)
+          .filter(([key]) => key in m.metrics)
+          .map(([key, name]) => (
+            <div key={key}>
+              <dt>{name}</dt>
+              <dd>{PLAIN.has(key) ? m.metrics[key].toFixed(2) : pct(m.metrics[key])}</dd>
+            </div>
           ))}
-        </tbody>
-      </table>
-      <div className="model-notes">
         <div>
-          <p>
-            Tested by: {model.method}. Learned from <a href={model.data_url}>{model.data_title}</a>: {model.population}.
-          </p>
-          {model.caveats.map((c) => (
-            <p key={c}>{c}</p>
-          ))}
+          <dt>Algorithm</dt>
+          <dd>{m.algorithm.replaceAll("_", " ")}</dd>
         </div>
-        <div>{health && <Live health={health} />}</div>
-      </div>
-    </section>
+        <div>
+          <dt>Tested with</dt>
+          <dd>{m.method}</dd>
+        </div>
+        <div>
+          <dt>Data</dt>
+          <dd>
+            <a href={m.data_url}>{m.data_title}</a>, {m.population}
+          </dd>
+        </div>
+        {!!health?.analyses && (
+          <div>
+            <dt>In use</dt>
+            <dd>
+              {health.analyses} runs, {Math.round(health.median_ms ?? 0)} ms
+              {health.drift.some((d) => d.status === "shifted") && ", inputs have drifted"}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </details>
   );
 }
 
 export function ModelsPage() {
   const catalog = useAsync(() => api.catalog(), []);
   const monitoring = useAsync(() => api.monitoring(), []);
-  useBodyView(undefined);
+  const [by, setBy] = useState<Column>("name");
+  const rows = useMemo(() => {
+    const ready = (catalog.data?.ready ?? []).filter((c): c is Ready => c.model !== null);
+    return ready.sort((a, b) => (valueOf(b, by) - valueOf(a, by)) * (by === "name" ? -1 : 1));
+  }, [catalog.data, by]);
   if (catalog.error)
     return (
       <Notice title="The test results could not be loaded">
@@ -101,14 +102,24 @@ export function ModelsPage() {
     );
   if (!catalog.data) return <Loading />;
   return (
-    <div className="page">
-      <h1>How reliable is it?</h1>
-      <p className="lede">
-        Dot: measured in testing. Bar: likely range.
+    <div className="page sheet">
+      <h1>Accuracy</h1>
+      <div>
+        <div className="sheet-head">
+          {(Object.keys(COLUMNS) as Column[]).map((c) => (
+            <button key={c} type="button" aria-pressed={by === c} onClick={() => setBy(c)}>
+              {COLUMNS[c]}
+            </button>
+          ))}
+        </div>
+        {rows.map((c) => (
+          <Row key={c.id} condition={c} health={monitoring.data?.find((h) => h.disease_id === c.id)} />
+        ))}
+      </div>
+      <p className="fine">
+        Anatomy: <a href="https://doi.org/10.48539/HBM833.WZWN.425">Browne and Schlehlein</a>,{" "}
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, modified
       </p>
-      {catalog.data.ready.map((c) => (
-        <ModelEntry key={c.id} condition={c} health={monitoring.data?.find((h) => h.disease_id === c.id)} />
-      ))}
     </div>
   );
 }

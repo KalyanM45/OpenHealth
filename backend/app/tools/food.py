@@ -4,6 +4,7 @@
 salt, and EU nutrition-claim rules (15% and 30% of the daily reference intake) for vitamins, minerals and fibre.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
@@ -30,6 +31,15 @@ NUTRIENTS: dict[str, tuple[str, str, float, float]] = {
 }
 GROUPS = ["Vegetables", "Fruit", "Beans and lentils", "Grains", "Nuts and seeds", "Fish, meat and eggs", "Dairy"]
 DRINKS = {"Cola", "Orange juice", "Coconut water"}
+#: What people leave out, and the foods in the list that hold it.
+LEFT_OUT = {
+    "fish": {"Salmon", "Sardines, tinned", "Mackerel", "Tuna, tinned in water", "Prawns", "Cod"},
+    "meat": {"Chicken breast", "Chicken liver", "Lean beef", "Fatty beef mince", "Lamb", "Bacon", "Sausage", "Ham", "Salami"},
+    "eggs": {"Eggs", "Doughnut"},
+    "dairy": {"Milk chocolate", "Pizza", "Doughnut"},
+    "nuts": set(),
+}
+LEFT_OUT_GROUPS = {"dairy": "Dairy", "nuts": "Nuts and seeds"}
 SUGARY_DRINK = 5  # g per 100 ml, where the UK drinks levy starts
 
 
@@ -46,6 +56,8 @@ class Diet:
     #: Foods to leave out for a reason the nutrients do not show.
     avoid: dict[str, str] = field(default_factory=dict)
     refined: bool = False
+    #: Joined from several, one of which only limits. Then foods low in all that is limited are good too.
+    low_is_good: bool = False
 
 
 DIETS = [
@@ -123,9 +135,13 @@ class Food(BaseModel):
     #: What decided it, strongest first, e.g. "7.9 g fibre".
     why: list[str]
     fdc_id: int
+    #: Everyday words that also find it, such as "fish" for salmon.
+    tags: list[str] = []
 
 
 class DietPlan(DietSummary):
+    #: What was left out, such as "fish".
+    without: list[str] = []
     notes: list[str]
     choose: list[Food]
     limit: list[Food]
@@ -141,27 +157,64 @@ class FoodService:
     def summaries(self) -> list[DietSummary]:
         return [DietSummary(id=d.id, name=d.name, aim=d.aim) for d in self.diets.values()]
 
-    def plan_for(self, diet_id: str) -> DietPlan:
-        diet = self.diets.get(diet_id)
-        if diet is None:
-            raise DiseaseNotFoundError("There is no food guide for that condition")
-        plan = self.plan(diet)
-        logger.info("Food guide built", extra={"diet": diet.id, "choose": len(plan.choose), "limit": len(plan.limit)})
+    def plan_for(self, diet_ids: str, without: str = "") -> DietPlan:
+        """One plan for one or more conditions, such as "diabetes,heart". `without` names what someone does not eat."""
+        try:
+            chosen = [self.diets[i] for i in dict.fromkeys(diet_ids.split(","))]
+        except KeyError:
+            raise DiseaseNotFoundError("There is no food guide for that condition") from None
+        left_out = [w for w in LEFT_OUT if w in without.split(",")]
+        plan = self.plan(self.combine(chosen), left_out)
+        logger.info("Food guide built", extra={"diet": plan.id, "choose": len(plan.choose), "limit": len(plan.limit)})
         return plan
 
-    def plan(self, diet: Diet) -> DietPlan:
+    @staticmethod
+    def combine(diets: list[Diet]) -> Diet:
+        """The strictest limit of each wins, and a food that is wrong for one condition is wrong for all."""
+        if len(diets) == 1:
+            return diets[0]
+        limit = tuple(dict.fromkeys(n for d in diets for n in d.limit))
+        caps: dict[str, float] = {}
+        for d in diets:
+            for nutrient, cap in d.caps.items():
+                caps[nutrient] = min(cap, caps.get(nutrient, cap))
+        return Diet(
+            id=",".join(d.id for d in diets),
+            name=" + ".join(d.name for d in diets),
+            aim=" ".join(d.aim for d in diets),
+            want=tuple(dict.fromkeys(n for d in diets for n in d.want if n not in limit)),
+            limit=limit,
+            notes=tuple(dict.fromkeys(n for d in diets for n in d.notes)),
+            caps=caps,
+            avoid={food: why for d in diets for food, why in d.avoid.items()},
+            refined=any(d.refined for d in diets),
+            low_is_good=any(not d.want for d in diets),
+        )
+
+    @staticmethod
+    def _tags(food: dict) -> list[str]:
+        return [w for w, names in LEFT_OUT.items() if food["name"] in names or food["group"] == LEFT_OUT_GROUPS.get(w)]
+
+    def plan(self, diet: Diet, without: Sequence[str] = ()) -> DietPlan:
         choose, limit = [], []
         for food in self.foods:
+            tags = self._tags(food)
+            if set(tags) & set(without):
+                continue
             against, for_it = self._against(diet, food), self._in_favour(diet, food)
             reasons, into = (against, limit) if against else (for_it, choose)
             if reasons:
                 reasons.sort(reverse=True)
-                shown = Food(name=food["name"], group=food["group"], fdc_id=food["fdc_id"], why=[text for _, text in reasons])
+                shown = Food(
+                    name=food["name"], group=food["group"], fdc_id=food["fdc_id"], tags=tags, why=[text for _, text in reasons]
+                )
                 into.append((sum(score for score, _ in reasons), shown))
         # By food group, because 100 g of seeds and 100 g of spinach are not comparable portions.
         order = {g: i for i, g in enumerate(GROUPS)}
         ranked = [[f for _, f in sorted(side, key=lambda x: (order.get(x[1].group, 9), -x[0], x[1].name))] for side in (choose, limit)]
-        return DietPlan(id=diet.id, name=diet.name, aim=diet.aim, notes=list(diet.notes), choose=ranked[0], limit=ranked[1])
+        return DietPlan(
+            id=diet.id, name=diet.name, aim=diet.aim, notes=list(diet.notes), without=list(without), choose=ranked[0], limit=ranked[1]
+        )
 
     def _against(self, diet: Diet, food: dict) -> list[tuple[float, str]]:
         """Reasons against a food, each with how far past the limit it is."""
@@ -192,7 +245,10 @@ class FoodService:
         if diet.want:
             hits = [(n.get(k, 0) / NUTRIENTS[k][3], self._amount(k, n.get(k, 0))) for k in diet.want if n.get(k, 0) >= NUTRIENTS[k][2]]
             # Spreads and sweets do not become a good choice through one nutrient.
-            return [] if food["group"] == "Drinks, sweets and snacks" and food["name"] != "Popcorn, plain" else hits
+            if food["group"] == "Drinks, sweets and snacks" and food["name"] != "Popcorn, plain":
+                return []
+            if hits or not diet.low_is_good:
+                return hits
         if food["group"] == "Drinks, sweets and snacks":
             return []
         worst = max(diet.limit, key=lambda k: n.get(k, 0) / diet.caps.get(k, NUTRIENTS[k][3]))

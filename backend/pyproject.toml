@@ -17,6 +17,10 @@ ignore = ["S101", "B008", "RUF001", "RUF002", "RUF003"]
 # Word lists and food tables read better on long lines; the script only opens the official sources named in it.
 "scripts/**" = ["E501", "S310", "S314"]
 "app/tools/**" = ["E501"]
+"app/insights/knowledge_base.py" = ["E501"]
+"app/detectors/catalog.py" = ["E501"]
+# Instructions to a language model: a line break in them would be part of the text.
+"app/services/chat.py" = ["E501"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

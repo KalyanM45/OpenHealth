@@ -1,6 +1,7 @@
 import {
   ACESFilmicToneMapping,
   Box3,
+  CanvasTexture,
   Color,
   DirectionalLight,
   DoubleSide,
@@ -8,8 +9,10 @@ import {
   Group,
   MathUtils,
   Mesh,
+  MeshBasicMaterial,
   MeshPhysicalMaterial,
   PerspectiveCamera,
+  PlaneGeometry,
   PMREMGenerator,
   Raycaster,
   Scene,
@@ -23,7 +26,8 @@ import {
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { TISSUE, VIEWS, type OrganView, type Sex } from "./views";
+import { makeCloud, type Cloud } from "./cloud";
+import { ORGAN_OF, TISSUE, VIEWS, type OrganView, type Sex } from "./views";
 
 export interface View {
   organ?: string;
@@ -31,6 +35,8 @@ export interface View {
   height?: number;
   /** Stand back, keep the body around the organ in view and draw the scan line. */
   follow?: boolean;
+  /** Open with points of light that gather into the body, until `reveal` is called. */
+  intro?: boolean;
 }
 
 /** The part of the canvas the subject may use, as fractions: centre and size. */
@@ -47,20 +53,24 @@ interface Part {
   glass: { value: number };
   /** Solid only inside this sphere (x, y, z, radius); 0 means everywhere. */
   spot: { value: Vector4 };
+  glow: { value: number };
   target: number;
   box: Box3;
 }
 
 /** Organs that stay as faint outlines for orientation. The rest are not drawn at all unless they are in focus. */
 const LANDMARKS = new Set(["skin", "brain", "lungs", "liver", "kidneys", "pelvis", "legs"]);
+/** Loose parts that look odd without their surroundings. They show when their organ is chosen. */
+const UNSEEN = new Set(["skin", "eyes", "iris", "pupil", "mouth", "tonsils", "teeth", "arteries", "veins", "bladder"]);
 const FOV = 24;
 const damp = (from: number, to: number, speed: number, dt: number) => from + (to - from) * (1 - Math.exp(-speed * dt));
 
 /** Living tissue: baked creases, faint mottling and pores, a wet sheen. `glass` 1 leaves only the outline. */
-function tissue(id: string, scan: { value: Vector2 }): Pick<Part, "material" | "glass" | "spot"> {
+function tissue(id: string, scan: { value: Vector2 }, reveal: { value: Vector2 }): Pick<Part, "material" | "glass" | "spot" | "glow"> {
   const look = TISSUE[id] ?? TISSUE.colon;
   const glass = { value: 0 };
   const spot = { value: new Vector4() };
+  const glow = { value: 0 };
   const material = new MeshPhysicalMaterial({
     color: new Color(look.color),
     roughness: MathUtils.lerp(0.72, 0.42, look.wet),
@@ -73,7 +83,7 @@ function tissue(id: string, scan: { value: Vector2 }): Pick<Part, "material" | "
     forceSinglePass: true,
     side: id === "skin" ? FrontSide : DoubleSide,
   });
-  const uniforms = { uGlass: glass, uScan: scan, uSpot: spot, uFat: { value: look.fat ?? 0 }, uSkin: { value: id === "skin" ? 1 : 0 }, uVein: { value: look.vein }, uOutline: { value: id === "skin" ? 0.5 : 0.1 } };
+  const uniforms = { uGlass: glass, uGlow: glow, uScan: scan, uReveal: reveal, uSpot: spot, uFat: { value: look.fat ?? 0 }, uSkin: { value: id === "skin" ? 1 : 0 }, uVein: { value: look.vein }, uOutline: { value: id === "skin" ? 0.95 : 0.1 } };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -84,9 +94,9 @@ function tissue(id: string, scan: { value: Vector2 }): Pick<Part, "material" | "
         "#include <common>",
         `#include <common>
 varying vec3 vHere;
-uniform float uGlass, uVein, uOutline, uFat, uSkin;
+uniform float uGlass, uGlow, uVein, uOutline, uFat, uSkin;
 uniform vec4 uSpot;
-uniform vec2 uScan;
+uniform vec2 uScan, uReveal;
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -97,7 +107,8 @@ float grain(vec3 p) { return noise(p * 90.0) * 0.55 + noise(p * 260.0) * 0.3 + n
       )
       .replace(
         "#include <color_fragment>",
-        `float shade = vColor.r;
+        `if (vHere.y < uReveal.x) discard;
+float shade = vColor.r;
 // Fine texture is the costly part, and cannot be seen on glass.
 float texture0 = uGlass > 0.9 ? 0.5 : grain(vHere);
 float mottle = texture0 - 0.5;
@@ -124,12 +135,13 @@ if (uGlass <= 0.9) {
         "#include <opaque_fragment>",
         `float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.2);
 float away = uSpot.w > 0.0 ? smoothstep(uSpot.w * 0.7, uSpot.w, distance(vHere, uSpot.xyz)) : 0.0;
-float clear = max(uGlass, away);
+float clear = max(uGlass, away) * (1.0 - 0.6 * uGlow);
+outgoingLight *= 1.0 + 0.45 * uGlow;
 float outline = rim * uOutline + 0.012;
 // Keep the outline of the groin plain.
 outline *= mix(1.0, smoothstep(0.05, 0.12, distance(vHere * vec3(1.0, 1.0, 0.7), vec3(0.0, -0.08, 0.06))), uSkin);
 diffuseColor.a = mix(1.0, outline, clear);
-outgoingLight = mix(outgoingLight, mix(outgoingLight, vec3(0.36, 0.45, 0.5), 0.75), clear);
+outgoingLight = mix(outgoingLight, mix(outgoingLight, mix(vec3(0.36, 0.45, 0.5), vec3(0.2, 0.33, 0.4), uSkin), mix(0.75, 0.9, uSkin)), clear);
 // The positioning laser of a scanner: a thin green line where its plane meets the body.
 float off = abs(vHere.y - uScan.x);
 float laser = (exp(-pow(off / 0.0016, 2.0)) + 0.16 * exp(-pow(off / 0.011, 2.0))) * uScan.y;
@@ -138,11 +150,39 @@ diffuseColor.a = max(diffuseColor.a, clamp(laser, 0.0, 1.0) * mix(0.35, 0.95, uS
 #include <opaque_fragment>`,
       );
   };
-  return { material, glass, spot };
+  return { material, glass, spot, glow };
+}
+
+/** The body keeps turning, once around in this many seconds, and waits this long (ms) after a hand let go of it. */
+const ROUND = 60;
+const WAIT = 3000;
+/** The opening, in seconds: the points gather, the body stands for a moment, and the scan line runs down the window. */
+const GATHER = 3.1;
+const STAND = 0.9;
+const SWEEP = 1.9;
+
+/** A soft shadow for the body to stand on. */
+function shadow(): Mesh {
+  const picture = document.createElement("canvas");
+  picture.width = picture.height = 128;
+  const pen = picture.getContext("2d")!;
+  const fade = pen.createRadialGradient(64, 64, 0, 64, 64, 64);
+  fade.addColorStop(0, "rgba(38, 60, 70, 0.42)");
+  fade.addColorStop(0.45, "rgba(38, 60, 70, 0.16)");
+  fade.addColorStop(1, "rgba(38, 60, 70, 0)");
+  pen.fillStyle = fade;
+  pen.fillRect(0, 0, 128, 128);
+  const mesh = new Mesh(new PlaneGeometry(0.95, 0.62), new MeshBasicMaterial({ map: new CanvasTexture(picture), transparent: true, depthWrite: false, opacity: 0 }));
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.renderOrder = 0;
+  return mesh;
 }
 
 export class AnatomyScene {
-  onPick?: (organ: string) => void;
+  /** An organ was clicked, or nothing. */
+  onPick?: (organ?: string) => void;
+  /** The mouse is over an organ, at this place on the canvas. */
+  onHover?: (organ: string | undefined, x: number, y: number) => void;
   private renderer: WebGLRenderer;
   private scene = new Scene();
   private camera = new PerspectiveCamera(FOV, 1, 0.05, 20);
@@ -158,6 +198,31 @@ export class AnatomyScene {
   private goal = { target: new Vector3(0, 0, 0), distance: 4.8, turn: 0.35, lift: 0.04 };
   private hand = { turn: 0, lift: 0, spin: 0, held: false };
   private frame = 0;
+  /** Nothing is drawn while no page shows the body. */
+  private asleep = false;
+  private hovered?: string;
+  private lit?: string;
+  private looked = 0;
+  /** The points have gathered and stood long enough. */
+  onGathered?: () => void;
+  /** Where the scan line crosses the window during the opening, in pixels from the top. */
+  onLine?: (y: number) => void;
+  private act: "none" | "gather" | "sweep" = "none";
+  private acted = 0;
+  private hurry = false;
+  /** The graphics card has everything it needs to draw the real body. */
+  private set = false;
+  private cloud?: Cloud;
+  /** The body is only drawn above this height. */
+  private shown = { value: new Vector2(-10, 0) };
+  /** How far it has turned by itself, and how fast: it stops dead under the mouse, so a click lands on what was pointed at. */
+  private turned = 0;
+  private pace = 0;
+  private free = 0;
+  /** One pixel in which every organ is drawn in a colour of its own. */
+  private probe = new WebGLRenderTarget(1, 1);
+  private paints: { material: MeshBasicMaterial; organ?: string }[] = [];
+  private shadow = shadow();
   private last = 0;
   private started = false;
   private gone = false;
@@ -176,27 +241,48 @@ export class AnatomyScene {
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = SRGBColorSpace;
-    const pmrem = new PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.05).texture;
-    this.scene.environmentIntensity = 0.42;
-    pmrem.dispose();
+    this.surround();
     const key = new DirectionalLight("#fff3e6", 2.6);
     key.position.set(-2.2, 3, 3);
     const rim = new DirectionalLight("#cfe4ff", 1.7);
     rim.position.set(2.5, 1.5, -3);
     this.camera.add(key, rim, key.target, rim.target);
-    this.scene.add(this.camera);
+    this.scene.add(this.camera, this.shadow);
     this.bind();
   }
+
+  /** The light that comes from all around. */
+  private surround() {
+    const pmrem = new PMREMGenerator(this.renderer);
+    this.scene.environment?.dispose();
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.42;
+    pmrem.dispose();
+  }
+
+  /** A busy graphics card can drop everything it holds. Meshes come back by themselves, but this light was drawn on the card. */
+  private restore = () => {
+    if (this.gone) return;
+    this.surround();
+    this.wake();
+  };
 
   async show(view: View): Promise<void> {
     if (view.organ !== this.view.organ || !view.follow) this.settle();
     this.view = view;
+    this.asleep = false;
     this.measure();
     const organ = view.organ ? VIEWS[view.organ] : undefined;
     const sex = organ?.sex ?? "male";
     await this.load(sex);
     if (this.view !== view) return; // a newer view arrived while loading
+    // The other body takes over exactly as this one looks now, so the change cannot be seen.
+    if (sex !== this.sex)
+      for (const [id, p] of this.bodies[sex]!.parts) {
+        const same = this.bodies[this.sex]?.parts.get(id);
+        p.glass.value = same?.glass.value ?? 1;
+        p.glow.value = same?.glow.value ?? 0;
+      }
     this.sex = sex;
     for (const [key, body] of Object.entries(this.bodies)) body.group.visible = key === sex;
     this.aim(organ);
@@ -204,9 +290,91 @@ export class AnatomyScene {
       this.started = true;
       Object.assign(this.now, { x: this.place.x, y: this.place.y });
       for (const p of this.bodies[sex]!.parts.values()) p.glass.value = p.target;
-      this.spare = window.setTimeout(() => void this.prepare(sex === "male" ? "female" : "male"), 1500);
+      if (view.intro && !this.still && !this.hurry) this.gather();
+      if (this.act === "none") this.later();
     }
     this.wake();
+  }
+
+  /** The body starts as a sea of light and rises out of it. */
+  private gather() {
+    const { group, parts, box } = this.bodies[this.sex]!;
+    // The real body is prepared in the background, so the points never stop for it.
+    for (const p of parts.values()) p.material.transparent = p.target > 0;
+    const ready = () => {
+      this.set = true;
+      group.visible = true;
+      if (this.hurry) this.reveal();
+    };
+    this.renderer.compileAsync(group, this.camera, this.scene).then(ready, ready);
+    group.visible = false;
+    const chosen = [...parts].filter(([id]) => id === "skin" || !UNSEEN.has(id));
+    const count = window.innerWidth < 860 ? 26000 : 60000;
+    const height = this.renderer.getDrawingBufferSize(new Vector2()).y;
+    this.cloud = makeCloud(
+      chosen.map(([id, p]) => ({ mesh: p.mesh, box: p.box, skin: id === "skin", color: id === "skin" ? "#7fe9d4" : (TISSUE[id] ?? TISSUE.colon).color })),
+      box,
+      this.shown,
+      count,
+      height * 0.0125,
+    );
+    this.scene.add(this.cloud.points);
+    this.shown.value.x = 10;
+    this.act = "gather";
+    this.acted = 0;
+    // Starts further back and drifts in.
+    this.now.distance = this.goal.distance * 1.5;
+    this.now.lift = 0.2;
+  }
+
+  /** The scan line runs down the window and leaves the real body behind it. */
+  reveal() {
+    this.hurry = true;
+    if (this.act !== "gather" || !this.set) return;
+    this.act = "sweep";
+    this.acted = 0;
+    this.wake();
+  }
+
+  private play(dt: number) {
+    const cloud = this.cloud!;
+    this.acted += dt;
+    cloud.time.value += dt;
+    // Leaves gently and arrives gently. In the sweep whatever is still under way hurries home.
+    const t = Math.min(1, this.acted / GATHER);
+    const goal = this.act === "gather" ? t * t * (3 - 2 * t) : 1;
+    cloud.form.value = Math.max(cloud.form.value, this.act === "gather" ? goal : damp(cloud.form.value, 1, 6, dt));
+    if (this.act === "gather") {
+      if (this.set && this.acted > GATHER + STAND) {
+        this.acted = -1e9;
+        this.onGathered?.();
+      }
+      return;
+    }
+    const done = Math.min(1, this.acted / SWEEP);
+    const line = done * done * (3 - 2 * done);
+    const { now } = this;
+    const high = 2 * Math.tan(MathUtils.degToRad(FOV / 2)) * now.distance;
+    this.shown.value.x = now.target.y + (now.y - line) * high;
+    this.scan.value.set(this.shown.value.x, 1);
+    this.onLine?.(line * this.renderer.getSize(new Vector2()).y);
+    if (done < 1) return;
+    this.act = "none";
+    this.shown.value.x = -10;
+    this.scan.value.y = 0;
+    this.scene.remove(cloud.points);
+    cloud.dispose();
+    this.cloud = undefined;
+    this.later();
+  }
+
+  /** Gets the other body ready once nothing is going on, because that can hold up the picture. */
+  private later() {
+    this.spare = window.setTimeout(() => void this.prepare(this.sex === "male" ? "female" : "male"), 1500);
+  }
+
+  sleep() {
+    this.asleep = true;
   }
 
   resize(width: number, height: number) {
@@ -218,6 +386,8 @@ export class AnatomyScene {
     this.camera.aspect = width / height;
     this.measure();
     this.aim(this.view.organ ? VIEWS[this.view.organ] : undefined);
+    // A new size empties the canvas too.
+    if (this.started) this.renderer.render(this.scene, this.camera);
     this.wake();
   }
 
@@ -232,9 +402,16 @@ export class AnatomyScene {
 
   dispose() {
     this.gone = true;
+    this.canvas.removeEventListener("webglcontextrestored", this.restore);
     clearTimeout(this.spare);
     cancelAnimationFrame(this.frame);
-    this.canvas.onpointerdown = this.canvas.onpointermove = this.canvas.onpointerup = this.canvas.onpointercancel = null;
+    this.canvas.onpointerdown = this.canvas.onpointermove = this.canvas.onpointerup = this.canvas.onpointercancel = this.canvas.onpointerleave = null;
+    this.probe.dispose();
+    this.cloud?.dispose();
+    this.paints.forEach((p) => p.material.dispose());
+    this.shadow.geometry.dispose();
+    (this.shadow.material as MeshBasicMaterial).map?.dispose();
+    (this.shadow.material as MeshBasicMaterial).dispose();
     for (const body of Object.values(this.bodies))
       for (const p of body.parts.values()) {
         p.mesh.geometry.dispose();
@@ -244,33 +421,21 @@ export class AnatomyScene {
     this.renderer.dispose();
   }
 
-  /** Fetches the other body and sends it to the graphics card while nothing is happening, so that moving to it is smooth. */
+  /** Fetches the other body and gets its shaders ready while nothing is happening, so that moving to it is smooth. */
   private async prepare(sex: Sex) {
     if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
     await this.load(sex).catch(() => undefined);
     const body = this.bodies[sex];
     if (!body || this.gone || sex === this.sex) return;
-    const others = Object.values(this.bodies).filter((b) => b !== body && b.group.visible);
-    const target = new WebGLRenderTarget(4, 4);
-    others.forEach((b) => (b.group.visible = false));
-    body.group.visible = true;
-    body.parts.forEach((p) => {
-      p.mesh.visible = true;
-      p.mesh.frustumCulled = false;
-    });
     for (const see of [false, true]) {
       body.parts.forEach((p) => {
         p.material.transparent = see;
         p.material.needsUpdate = true;
       });
-      this.renderer.setRenderTarget(target);
-      this.renderer.render(this.scene, this.camera);
+      // Off the main thread. Drawing it once instead would freeze the page for seconds.
+      await this.renderer.compileAsync(body.group, this.camera, this.scene);
+      if (this.gone || sex === this.sex) return;
     }
-    this.renderer.setRenderTarget(null);
-    target.dispose();
-    body.parts.forEach((p) => (p.mesh.frustumCulled = true));
-    body.group.visible = false;
-    others.forEach((b) => (b.group.visible = true));
   }
 
   private load(sex: Sex) {
@@ -281,7 +446,7 @@ export class AnatomyScene {
       for (const node of [...file.scene.children]) {
         const mesh = (node as Mesh).isMesh ? (node as Mesh) : (node.children[0] as Mesh);
         const id = node.name;
-        const look = tissue(id, this.scan);
+        const look = tissue(id, this.scan, this.shown);
         mesh.material = look.material;
         const box = new Box3().setFromObject(node);
         parts.set(id, { mesh, ...look, target: id === "skin" ? 1 : 0, box });
@@ -303,13 +468,14 @@ export class AnatomyScene {
     const tall = max.y - min.y;
     const box = new Box3();
     for (const [id, part] of body.parts) {
-      const solid = organ ? organ.show.includes(id) : id !== "skin";
+      const solid = organ ? organ.show.includes(id) : !UNSEEN.has(id);
       part.target = solid ? 0 : 1;
       if (solid && organ && !organ.spot) box.union(part.box);
       if (id !== "skin" || !organ?.spot || !solid) part.spot.value.set(0, 0, 0, 0);
       else part.spot.value.set((min.x + max.x) / 2 + (organ.aside ?? 0), max.y - organ.spot[0] * tall, (min.z + max.z) / 2, organ.spot[1] * 0.7);
     }
     let size: Vector3;
+    this.shadow.position.set((min.x + max.x) / 2, min.y - 0.004, (min.z + max.z) / 2);
     if (!organ) {
       box.copy(body.box);
       size = new Vector3(0.75, tall, 0.3);
@@ -345,10 +511,11 @@ export class AnatomyScene {
       this.canvas.setPointerCapture(e.pointerId);
       from = { x: e.clientX, y: e.clientY, at: performance.now(), moved: 0 };
       this.hand.held = true;
+      this.hover(undefined, 0, 0);
       this.hand.spin = 0;
     };
     this.canvas.onpointermove = (e) => {
-      if (!this.hand.held) return;
+      if (!this.hand.held) return this.look(e);
       const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
       from = { ...from, x: e.clientX, y: e.clientY, moved: from.moved + Math.abs(dx) + Math.abs(dy) };
       this.hand.turn -= dx * 0.008;
@@ -359,38 +526,103 @@ export class AnatomyScene {
     const release = (e: PointerEvent) => {
       if (!this.hand.held) return;
       this.hand.held = false;
-      if (from.moved < 6 && e.type === "pointerup") this.pick(e);
+      this.free = performance.now() + (from.moved < 6 ? 0 : WAIT);
+      if (from.moved < 6 && e.type === "pointerup" && this.act === "none") this.onPick?.(this.organAt(e));
       this.wake();
     };
+    this.canvas.addEventListener("webglcontextrestored", this.restore);
     this.canvas.onpointerup = release;
     this.canvas.onpointercancel = release;
+    this.canvas.onpointerleave = () => this.hover(undefined, 0, 0);
   }
 
-  private pick(e: PointerEvent) {
+  /** Lights up an organ from outside, such as a row in a list. */
+  light(organ?: string) {
+    this.lit = organ;
+    this.wake();
+  }
+
+  private look(e: PointerEvent) {
+    // Finding what is under the mouse takes time, so not on every move.
+    if (e.pointerType !== "mouse" || !this.onPick || this.act !== "none" || e.timeStamp - this.looked < 70) return;
+    this.looked = e.timeStamp;
+    const { offsetX, offsetY } = e;
+    void this.under(offsetX, offsetY).then((organ) => {
+      if (!this.gone && !this.hand.held && this.looked === e.timeStamp) this.hover(organ, offsetX, offsetY);
+    });
+  }
+
+  /** The organ at a point, read back from the graphics card without waiting for it. Checking every triangle here is too slow for hovering. */
+  private async under(x: number, y: number): Promise<string | undefined> {
     const body = this.bodies[this.sex];
-    if (!body || !this.onPick) return;
+    if (!body) return undefined;
+    const parts = [...body.parts.values()];
+    const before = parts.map((p) => [p.mesh.material, p.mesh.visible] as const);
+    parts.forEach((p, i) => {
+      const paint = (this.paints[i] ??= { material: new MeshBasicMaterial({ side: DoubleSide, toneMapped: false }) });
+      paint.organ = ORGAN_OF[p.mesh.userData.id as string];
+      paint.material.color.setRGB((i + 1) / 255, 0, 0);
+      p.mesh.material = paint.material;
+      p.mesh.visible = this.reachable(p);
+    });
+    const ground = this.shadow.visible;
+    this.shadow.visible = false;
+    const size = this.renderer.getSize(new Vector2());
+    const view = { ...this.camera.view! };
+    this.camera.setViewOffset(size.x, size.y, view.offsetX + x, view.offsetY + y, 1, 1);
+    this.renderer.setRenderTarget(this.probe);
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    this.camera.setViewOffset(size.x, size.y, view.offsetX, view.offsetY, size.x, size.y);
+    this.shadow.visible = ground;
+    parts.forEach((p, i) => ([p.mesh.material, p.mesh.visible] = before[i]));
+    const pixel = new Uint8Array(4);
+    await this.renderer.readRenderTargetPixelsAsync(this.probe, 0, 0, 1, 1, pixel);
+    return pixel[3] ? this.paints[pixel[0] - 1]?.organ : undefined;
+  }
+
+  private hover(organ: string | undefined, x: number, y: number) {
+    if (organ !== this.hovered) {
+      this.hovered = organ;
+      this.canvas.style.cursor = organ ? "pointer" : "";
+      this.wake();
+    } else if (!organ) return;
+    this.onHover?.(organ, x, y);
+  }
+
+  private organAt(e: PointerEvent): string | undefined {
+    const body = this.bodies[this.sex];
+    if (!body) return undefined;
     const r = this.canvas.getBoundingClientRect();
     const ray = new Raycaster();
     ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
-    const meshes = [...body.parts.values()].map((p) => p.mesh);
-    const hit = ray.intersectObjects(meshes, false).find((h) => h.object.userData.id !== "skin");
-    if (hit) this.onPick(hit.object.userData.id as string);
+    const meshes = [...body.parts.values()].filter((p) => this.reachable(p)).map((p) => p.mesh);
+    const [hit] = ray.intersectObjects(meshes, false);
+    return hit && ORGAN_OF[hit.object.userData.id as string];
+  }
+
+  /** On the resting body only what is drawn can be pointed at. Around a chosen organ, its unseen neighbours can too. */
+  private reachable(p: Part) {
+    return p.mesh.userData.id !== "skin" && (!!this.view.organ || p.target === 0);
   }
 
   private wake() {
-    if (!this.frame) {
-      this.last = performance.now();
-      this.frame = requestAnimationFrame(this.step);
-    }
+    if (!this.frame) this.last = performance.now();
+    this.next();
+  }
+
+  private next() {
+    if (!this.frame && !this.gone && !this.asleep) this.frame = requestAnimationFrame(this.step);
   }
 
   private step = (time: number) => {
     this.frame = 0;
-    const dt = Math.min((time - this.last) / 1000, 0.1);
+    const dt = MathUtils.clamp((time - this.last) / 1000, 0, 0.1);
     this.last = time;
     this.slow = damp(this.slow, dt > 0.022 ? 1 : 0, 5, dt);
     const { now, goal, hand } = this;
-    const speed = this.still ? 1000 : 3.6;
+    const speed = this.still ? 1000 : this.act === "none" ? 3.6 : 0.95;
 
     if (!hand.held) {
       hand.turn += hand.spin * dt;
@@ -410,11 +642,26 @@ export class AnatomyScene {
     scan.x = damp(scan.x, this.scanGoal.x, speed * 1.5, dt);
     scan.y = damp(scan.y, this.scanGoal.y, speed, dt);
 
-    let busy = hand.held || Math.abs(hand.spin) > 0.01;
+    const playing = this.act !== "none";
+    if (playing) this.play(dt);
+    const resting = !this.view.organ && !playing;
+    const turning = !this.still && !hand.held && !this.hovered && time > this.free;
+    this.pace = this.hovered || hand.held ? 0 : damp(this.pace, turning ? 1 : 0, 2, dt);
+    this.turned += (this.pace * dt * 2 * Math.PI) / ROUND;
+    const ground = this.shadow.material as MeshBasicMaterial;
+    ground.opacity = damp(ground.opacity, resting ? 1 : 0, speed, dt);
+    this.shadow.visible = ground.opacity > 0.01;
+
+    let busy = playing || Math.abs(ground.opacity - Number(resting)) > 0.01 || hand.held || Math.abs(hand.spin) > 0.01;
     busy ||= now.target.distanceTo(goal.target) > 0.0003 || Math.abs(now.distance - goal.distance) > 0.0008;
     busy ||= Math.abs(now.turn - turn) > 0.0008 || Math.abs(now.lift - goal.lift) > 0.0008 || Math.abs(now.x - this.place.x) + Math.abs(now.y - this.place.y) > 0.0005;
     busy ||= Math.abs(scan.x - this.scanGoal.x) > 0.0003 || Math.abs(scan.y - this.scanGoal.y) > 0.004;
+    const lit = this.hovered ?? this.lit;
     for (const p of this.bodies[this.sex]?.parts.values() ?? []) {
+      const glow = lit && ORGAN_OF[p.mesh.userData.id as string] === lit ? 1 : 0;
+      p.glow.value = damp(p.glow.value, glow, 9, dt);
+      if (Math.abs(p.glow.value - glow) < 0.01) p.glow.value = glow;
+      else busy = true;
       p.glass.value = damp(p.glass.value, p.target, speed * 1.3, dt);
       if (Math.abs(p.glass.value - p.target) < 0.004) p.glass.value = p.target;
       else busy = true;
@@ -424,23 +671,20 @@ export class AnatomyScene {
         p.material.needsUpdate = true;
       }
       p.material.depthWrite = p.glass.value < 0.35;
-      p.mesh.visible = p.glass.value < 1 || LANDMARKS.has(p.mesh.userData.id as string);
+      p.mesh.visible = p.glass.value < 1 || p.glow.value > 0 || LANDMARKS.has(p.mesh.userData.id as string);
     }
 
-    const angle = now.turn + hand.turn;
+    const angle = now.turn + hand.turn + this.turned;
     const lift = MathUtils.clamp(now.lift + hand.lift, -1.2, 1.35);
     this.camera.position.set(Math.sin(angle) * Math.cos(lift), Math.sin(lift), Math.cos(angle) * Math.cos(lift)).multiplyScalar(now.distance).add(now.target);
     this.camera.lookAt(now.target);
     const size = this.renderer.getSize(new Vector2());
     this.camera.setViewOffset(size.x, size.y, (0.5 - now.x) * size.x, (0.5 - now.y) * size.y, size.x, size.y);
+    // Before drawing, because a change of sharpness empties the canvas.
+    if (busy && !this.soft && this.slow > 0.6) this.sharpen(false);
+    else if (!busy && this.soft) this.sharpen(true);
     this.renderer.render(this.scene, this.camera);
-    if (busy) {
-      if (!this.soft && this.slow > 0.6) this.sharpen(false);
-      this.wake();
-    } else if (this.soft) {
-      this.sharpen(true);
-      this.wake();
-    }
+    if (busy || turning || this.free > time) this.next();
   };
 
   private sharpen(on: boolean) {
@@ -451,7 +695,8 @@ export class AnatomyScene {
 
   /** Lets go of any turning by hand, so the next view is seen from its own best angle. */
   private settle() {
-    this.now.turn += this.hand.turn;
+    this.now.turn += this.hand.turn + this.turned;
+    this.turned = 0;
     this.now.lift += this.hand.lift;
     Object.assign(this.hand, { turn: 0, lift: 0, spin: 0 });
   }

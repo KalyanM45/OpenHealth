@@ -1,0 +1,66 @@
+# What each playbook experiment taught us, written by hand after reading its results.
+# `openhealth_ml.topics` copies it onto the topic's page. `rule` describes what `playbook.py` does.
+
+missing-values:
+  short: The median is hard to beat.
+  learned:
+    - No option clearly beat filling with the median.
+    - Guessing gaps from similar people or from other inputs was clearly worse on the thyroid data, and made no clear difference for diabetes.
+    - Gradient boosting did as well with the gaps left empty.
+  rule: Fill with the median. When gaps are common, also try marking them.
+long-tails:
+  short: It can help linear models. Trees do not care.
+  learned:
+    - Gradient boosting gave practically the same answer whatever the scale, as expected of trees.
+    - Logistic regression gained from a log scale on the hepatitis C and thyroid data, where lab values run to many times the usual.
+    - It is not always safe. Bell-shaping every input made the spine model clearly worse.
+  rule: Try a log scale on inputs with a long tail, next to the plain version. Never apply it blindly.
+extreme-values:
+  short: Never remove the people. Robust scaling suits linear models.
+  learned:
+    - Removing people with extreme values never helped and was clearly worse in 3 of 10 comparisons. In medicine they are often the sick ones.
+    - Robust scaling was better for logistic regression on 4 of 5 datasets, though two of those gains are very small.
+    - Gradient boosting hardly noticed the extremes.
+  rule: Keep everyone. Try robust scaling, and pulling extremes in, next to the plain version.
+uneven-groups:
+  short: Move the cut-off instead of balancing.
+  learned:
+    - Balancing makes a model catch more at a 50% cut-off, which looks like progress. Moving the cut-off does that too.
+    - It rarely improved how well people are ranked, in 6 of 32 comparisons, and by 0.007 except on the tiny Parkinson's data.
+    - It distorts the probability. For hepatitis C the average rose from 12%, which is correct, to about 20%. The app shows that number.
+    - Throwing away people from the larger group gave the worst probabilities on the two datasets with a rare condition.
+  rule: Do not balance. Set the cut-off to catch 90% of cases, and judge by ROC AUC, PR AUC and Brier instead of accuracy.
+repeated-information:
+  short: It harms the explanation more than the prediction.
+  learned:
+    - Dropping repeated inputs made no clear difference in any comparison. A shorter form for the same result is still worth having.
+    - Merging inputs (PCA) helped the tiny Parkinson's data and hurt the breast cancer data.
+    - Stronger regularisation showed the same split. It protects a small dataset and holds back a clear signal.
+  rule: Try dropping repeats, and let the search choose how strongly to regularise.
+helpful-ratios:
+  short: No gain on any dataset here.
+  learned:
+    - None of 16 comparisons changed clearly. The models already get what they need from the separate values.
+    - A ratio that makes sense to a doctor is not automatically news to a model.
+  rule: Let ratios compete, and use them only if they win.
+which-algorithm:
+  short: There is no single best one.
+  learned:
+    - Logistic regression was as good as anything on 6 of 8 datasets, and the most complex models were clearly worse on some.
+    - Trees and support vector machines were clearly better for hepatitis C and thyroid, which are not straight-line problems.
+    - Naive Bayes and nearest neighbours were never clearly better, so the trainer leaves them out.
+  rule: Try logistic regression, support vector machine, random forest, extra trees and gradient boosting on every large enough dataset.
+few-people:
+  short: Below about 150 people, stay simple.
+  learned:
+    - With 40 people gradient boosting came last on 4 of 5 datasets. For thyroid it was no better than a coin.
+    - It caught up only after a few hundred people.
+    - For liver disease, hepatitis C and thyroid, logistic regression was still improving at full size. More data would help there.
+  rule: With fewer than 50 people in the smaller group, use only logistic regression and random forest, with a very small search.
+tuning:
+  short: It promises more than it delivers.
+  learned:
+    - Tuning gradient boosting was not clearly better on any of 8 datasets, and clearly worse for hepatitis C.
+    - The winner's score in the search was on average 0.01 to 0.02 higher than what unseen people showed. Without a search there was no such gap.
+    - Reporting the search's own score is the most common way to fool yourself.
+  rule: Keep the search small, prefer the standard settings when it is close, and score the winner on people the search never saw.

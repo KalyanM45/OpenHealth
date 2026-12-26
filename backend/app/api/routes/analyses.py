@@ -7,8 +7,9 @@ from pydantic import BaseModel
 
 from app.api.deps import ContainerDep
 from app.core.exceptions import InvalidInputError, PayloadTooLargeError
-from app.domain.schemas import AnalysisJob, PatientContext
-from app.vision.frames import load_frames
+from app.domain.schemas import AnalysisJob, DiseaseSpec, Modality, PatientContext
+from app.signals.recording import Recording, load_recording
+from app.vision.frames import FrameStack, load_frames
 
 router = APIRouter(prefix="/analyses", tags=["analyses"])
 
@@ -37,13 +38,19 @@ def _created(job: AnalysisJob) -> AnalysisCreated:
     return AnalysisCreated(job=job, poll_url=f"/api/v1/analyses/{job.id}")
 
 
+def _read(spec: DiseaseSpec, files: list[tuple[str, bytes]], max_frames: int) -> FrameStack | Recording:
+    if spec.modality is Modality.SIGNAL:
+        return load_recording(files, spec.rate or 250)
+    return load_frames(files, max_frames, color=spec.color, single=spec.modality is Modality.IMAGE)
+
+
 @router.post("/stack", status_code=status.HTTP_202_ACCEPTED)
 async def create_stack_analysis(
     container: ContainerDep,
     disease_id: Annotated[str, Form()],
     files: Annotated[list[UploadFile], File(description="One video, ZIP or multi-page TIFF, or several image slices")],
 ) -> AnalysisCreated:
-    container.detectors.get(disease_id)
+    spec = container.detectors.get(disease_id).spec
     remaining = container.settings.max_upload_bytes
     contents: list[tuple[str, bytes]] = []
     for file in files:
@@ -52,19 +59,19 @@ async def create_stack_analysis(
         if remaining < 0:
             raise PayloadTooLargeError(f"The upload is larger than {container.settings.max_upload_mb} MB")
         contents.append((file.filename or "upload", data))
-    stack = await asyncio.to_thread(load_frames, contents, container.settings.max_frames)
+    stack = await asyncio.to_thread(_read, spec, contents, container.settings.max_frames)
     return _created(await container.analysis.submit(disease_id, stack))
 
 
 @router.post("/sample", status_code=status.HTTP_202_ACCEPTED)
 async def create_sample_analysis(body: SampleRequest, container: ContainerDep) -> AnalysisCreated:
-    container.detectors.get(body.disease_id)
+    spec = container.detectors.get(body.disease_id).spec
     path = container.models.samples(body.disease_id).get(body.sample)
     if path is None:
         raise InvalidInputError(f"There is no sample called '{body.sample}'")
     data = await asyncio.to_thread(path.read_bytes)
-    stack = await asyncio.to_thread(load_frames, [(path.name, data)], container.settings.max_frames)
-    return _created(await container.analysis.submit(body.disease_id, stack))
+    stack = await asyncio.to_thread(_read, spec, [(path.name, data)], container.settings.max_frames)
+    return _created(await container.analysis.submit(body.disease_id, stack, sample=body.sample))
 
 
 @router.post("/tabular", status_code=status.HTTP_202_ACCEPTED)
@@ -76,7 +83,12 @@ async def create_tabular_analysis(body: TabularRequest, container: ContainerDep)
 async def list_analyses(
     container: ContainerDep, limit: Annotated[int, Query(ge=1, le=200)] = 50, disease_id: str | None = None
 ) -> list[AnalysisJob]:
-    return await container.store.history(limit=limit, disease_id=disease_id)
+    jobs = await container.store.history(limit=limit, disease_id=disease_id)
+    # A list needs no thousands of points of every recording.
+    for job in jobs:
+        if job.result and job.result.prediction.trace:
+            job.result.prediction.trace.points = job.result.prediction.trace.points[:500]
+    return jobs
 
 
 @router.get("/{job_id}")

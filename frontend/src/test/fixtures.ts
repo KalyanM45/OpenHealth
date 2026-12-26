@@ -28,6 +28,7 @@ export const heart: Condition = {
   modality: "tabular",
   description: "Estimates risk.",
   image_hint: null,
+  unit: "slice",
   finding: null,
   classes,
   features: [
@@ -61,11 +62,16 @@ export const brain: Condition = {
   height: 0.04,
   modality: "stack",
   image_hint: "An MRI",
+  unit: "slice",
   finding: "Tumour",
   features: [],
   samples: ["patient-1"],
   typical: {},
 };
+
+export const bowel: Condition = { ...brain, id: "bowel-polyp", name: "Bowel polyp", organ: "Bowel", unit: "frame", finding: "Suspected polyp" };
+export const rhythm: Condition = { ...brain, id: "arrhythmia", name: "Heart rhythm", organ: "Heart", modality: "signal", unit: "beat", finding: null };
+export const lump: Condition = { ...brain, id: "breast-lump", name: "Breast lump", organ: "Breast", modality: "image", unit: "image", finding: "Lump" };
 
 export const catalog: Catalog = {
   ready: [brain, heart],
@@ -93,6 +99,8 @@ export function job(condition: Condition, prediction: Partial<Prediction>): Anal
         contributions: [],
         tracks: [],
         frames: null,
+        kinds: [],
+        heat: [],
         ...prediction,
       },
       insights: {

@@ -1,18 +1,31 @@
 import json
+import pickle
 
 import numpy as np
 import pandas as pd
 import pytest
 import yaml
+from app.detectors.derived import DERIVED, DerivedFeatures
+from app.detectors.preparation import Balanced, DropRepeats, PullInExtremes, ShortenTails
 from app.vision.frames import FrameStack
 from app.vision.tracking import Detection
+from PIL import Image
+from sklearn.linear_model import LogisticRegression
 
 from openhealth_ml import REPO_ROOT, cli
-from openhealth_ml.datasets import DATASETS, feature_names, problems
+from openhealth_ml.datasets import DATASETS, GROUP, TARGET, feature_names, problems, spec
+from openhealth_ml.detection import boxes_from_mask
+from openhealth_ml.explore import DatasetExplorer
+from openhealth_ml.images import NORMAL, false_alarms, near_copies, score_image, share_interval, split_groups
+from openhealth_ml.images import summarise as summarise_images
+from openhealth_ml.measures import best_by_measure, measure
+from openhealth_ml.playbook import ALGORITHMS, APPROACHES, Plan, candidates, describe, look_at, plan
 from openhealth_ml.promote import QualityGates, ReleaseManager
+from openhealth_ml.report import ModelReport
+from openhealth_ml.topics import Rebalanced, verdict
 from openhealth_ml.tracking import version_of
-from openhealth_ml.train import folds, pick_threshold, sex_gap
-from openhealth_ml.vision import boxes_from_mask, score, split_patients, summarise
+from openhealth_ml.train import ClinicalTrainer, folds, pick_threshold, reference_profile, sex_gap, simplest_good
+from openhealth_ml.vision import score, split_patients, summarise
 
 PARAMS = yaml.safe_load((REPO_ROOT / "ml" / "params.yaml").read_text())
 GOOD = {"roc_auc": 0.9, "sensitivity": 0.9, "specificity": 0.7, "brier_skill": 0.4}
@@ -48,6 +61,31 @@ def test_threshold_keeps_the_target_sensitivity() -> None:
     t = pick_threshold(y, p, 0.9)
     assert (p[y == 1] >= t).mean() >= 0.9
     assert (p[y == 1] >= t + 0.02).mean() < 0.9  # and is not lower than it needs to be
+
+
+def test_threshold_never_clears_someone_more_likely_ill_than_healthy() -> None:
+    y = np.repeat([0, 1], 100)
+    p = np.concatenate([np.linspace(0, 0.1, 100), np.linspace(0.9, 1, 100)])
+    assert pick_threshold(y, p, 0.9) == 0.5
+
+
+def test_typical_means_typical_of_healthy_people() -> None:
+    df = _people("spine", 300).iloc[lambda d: np.flatnonzero((d["target"] == 1) | (d.index < 60))]
+    reference = reference_profile("spine", df, df["target"], 5)["pelvic_incidence"]
+    healthy = df.loc[df["target"] == 0, "pelvic_incidence"]
+    assert reference["typical"] == healthy.median() < df["pelvic_incidence"].median()
+    assert healthy.min() < reference["healthy"][0] < reference["healthy"][1] < healthy.max()
+
+
+def test_ten_of_ten_is_not_certainty() -> None:
+    low, high = share_interval(10, 10)
+    assert 0.7 < low < 0.75 and high == 1
+
+
+def test_false_alarms_in_healthy_videos_are_disclosed() -> None:
+    videos = [{"label": NORMAL, "tracks": 0}, {"label": NORMAL, "tracks": 5}, {"label": "polyp", "tracks": 3}]
+    assert false_alarms(videos) == ["It marked 5 spots that were not there in 1 of 2 test videos of healthy people."]
+    assert false_alarms(videos[:1]) == []
 
 
 def test_a_gap_between_the_sexes_is_disclosed() -> None:
@@ -128,3 +166,231 @@ def test_a_failed_step_logs_why_and_exits_with_an_error(tmp_path, monkeypatch, c
     assert stopped.value.code == 1
     assert "the download changed" in capfd.readouterr().err
     assert "the download changed" in (tmp_path / "ml" / "logs" / "openhealth.log").read_text()
+
+
+def test_copies_of_an_image_are_grouped_even_after_resizing() -> None:
+    noise = np.random.default_rng(1).integers(0, 255, (2, 12, 12), np.uint8)
+    first, other = (Image.fromarray(n).resize((300, 300)) for n in noise)
+    a, b, c = near_copies([first, first.resize((200, 210)), other])
+    assert a == b != c
+
+
+def test_groups_are_split_once_with_every_label_on_each_side() -> None:
+    labels = {i: NORMAL if i < 40 else "polyp" for i in range(100)}
+    side = split_groups(labels, 42)
+    assert side.keys() == labels.keys() and side == split_groups(labels, 42)
+    assert [sum(s == "test" and labels[g] == k for g, s in side.items()) for k in (NORMAL, "polyp")] == [8, 12]
+
+
+def test_image_scoring_wants_the_right_place_and_the_right_kind() -> None:
+    box, away = (0.1, 0.1, 0.4, 0.4), (0.6, 0.6, 0.9, 0.9)
+    lump = {"label": "malignant", "boxes": [box]}
+    rows = [
+        score_image(lump, [Detection(0, box, 0.8, (0.1, 0.8))], 0.5, 0.5),
+        score_image(lump, [Detection(0, away, 0.8, (0.8, 0.1))], 0.5, 0.5),
+        score_image({"label": NORMAL, "boxes": []}, [Detection(0, box, 0.4, (0.4, 0.1))], 0.5, 0.5),
+    ]
+    summary = summarise_images(rows, ("benign", "malignant"))
+    assert summary["sensitivity"] == 0.5 and summary["malignant_caught"] == 0.5
+    assert summary["specificity"] == 1 and summary["false_boxes_per_image"] == pytest.approx(1 / 3)
+
+
+def test_image_models_have_their_own_gates() -> None:
+    evaluation = {"sensitivity": 0.9, "specificity": 0.9, "mean_iou": 0.7, "malignant_caught": 0.6}
+    failed = [c["name"] for c in QualityGates(PARAMS).check(evaluation, None, "breast-lump") if not c["passed"]]
+    assert failed == ["min_malignant_caught"]
+
+
+def _people(disease_id: str, n: int = 160) -> pd.DataFrame:
+    """Made-up people inside the limits of the form. The first number is higher in those with the condition."""
+    rng = np.random.default_rng(1)
+    target = np.arange(n) % 2
+    df = pd.DataFrame({TARGET: target})
+    numeric = [f for f in spec(disease_id).features if f.options is None]
+    for f in spec(disease_id).features:
+        if f.options:
+            df[f.name] = rng.choice([o.value for o in f.options], n)
+        else:
+            lift = 0.3 * target if f is numeric[0] else 0
+            df[f.name] = f.min + (f.max - f.min) * np.clip(rng.uniform(0.2, 0.5, n) + lift, 0, 1)
+    return df
+
+
+@pytest.mark.parametrize("disease_id", DATASETS)
+def test_engineered_inputs_use_only_what_the_form_asks_for(disease_id) -> None:
+    x = _people(disease_id)[feature_names(disease_id)].astype(float)
+    out = DerivedFeatures(disease_id).fit(x).transform(x)
+    assert list(out.columns) == [*x.columns, *(d.name for d in DERIVED.get(disease_id, []))]
+    assert not np.isinf(out.to_numpy()).any()
+
+
+def test_a_zero_below_the_line_becomes_a_gap_not_an_error() -> None:
+    x = _people("hepatitis-c")[feature_names("hepatitis-c")].astype(float)
+    x.loc[0, "ALT"] = 0
+    assert np.isnan(DerivedFeatures("hepatitis-c").fit(x).transform(x).loc[0, "ast_alt"])
+
+
+def test_tuning_must_earn_its_place() -> None:
+    rng = np.random.default_rng(0)
+    base, noise = rng.uniform(0, 0.2, 300), rng.normal(0, 0.1, 300)
+    untuned, tuned = ("usual", "a", 0), ("usual", "a", 1)
+    assert simplest_good({untuned: base, tuned: base + noise - noise.mean() - 0.001}) == untuned
+    assert simplest_good({untuned: base, tuned: base - 0.05 + noise / 10}) == tuned
+
+
+def _difficult(n: int = 400) -> tuple[pd.DataFrame, pd.Series]:
+    """A dataset with every problem the playbook knows."""
+    rng = np.random.default_rng(3)
+    y = pd.Series((np.arange(n) % 8 == 0).astype(int))
+    tail = np.exp(rng.normal(0, 1.2, n))
+    x = pd.DataFrame({"tail": tail, "twin": tail * 2 + rng.normal(0, 0.01, n), "calm": rng.normal(0, 1, n) + y})
+    x.loc[:59, "calm"] = np.nan
+    return x, y
+
+
+def test_the_profile_names_what_is_difficult() -> None:
+    x, y = _difficult()
+    seen = look_at(x, y)
+    assert (seen.people, seen.smaller_group) == (400, 50)
+    assert set(seen.gaps) == {"calm"} and set(seen.long_tails) == {"tail", "twin"} == set(seen.extremes)
+    assert seen.repeats == [("tail", "twin")]
+
+
+def test_the_profile_counts_people_not_recordings() -> None:
+    x, y = _difficult()
+    seen = look_at(pd.concat([x] * 3), pd.concat([y] * 3), pd.Series(np.tile(np.arange(400), 3), index=pd.concat([x] * 3).index))
+    assert (seen.rows, seen.people, seen.smaller_group) == (1200, 400, 50)
+
+
+def test_the_plan_follows_the_profile_and_always_keeps_the_plain_version() -> None:
+    x, y = _difficult()
+    todo = plan(look_at(x, y), "none")
+    assert set(todo.preparations) == {"repeats", "tails", "extremes", "scale", "fill"}
+    assert all(todo.preparations[k][0] is None for k in ("repeats", "tails", "extremes"))
+    assert set(todo.algorithms) == set(ALGORITHMS)
+    tried = candidates(todo, 0)
+    assert todo.approaches == list(APPROACHES)
+    assert {(how, name, 0) for how in APPROACHES for name in ALGORITHMS} <= set(tried)
+    assert len(tried) == len(APPROACHES) * len(ALGORITHMS) * (todo.trials + 1)
+    assert plan(look_at(x, pd.Series(np.arange(400) % 2)), "none").approaches == ["usual"]
+
+    few = plan(look_at(x[:160], y[:160]), "none")
+    assert few.algorithms == ["logistic_regression", "random_forest"] and few.trials < todo.trials
+
+
+def test_every_planned_pipeline_can_be_trained_saved_and_described() -> None:
+    x, y = _difficult()
+    tried = candidates(plan(look_at(x, y), "none"), 0)
+    for how, name, number in list(tried)[::29]:
+        made = tried[how, name, number].fit(x, y)
+        again = pickle.loads(pickle.dumps(made))
+        assert np.array_equal(made.predict_proba(x), again.predict_proba(x))
+        assert set(describe(made)["settings"]) == set(ALGORITHMS[name].settings) and describe(made)["approach"] == how
+
+
+@pytest.mark.parametrize("how", ["weights", "copies", "blends", "thinned"])
+def test_evening_out_the_groups_leaves_the_risk_honest(how) -> None:
+    rng = np.random.default_rng(0)
+    y = (rng.uniform(size=4000) < 0.1).astype(int)
+    x = rng.normal(size=(4000, 2)) + y[:, None]
+    p = Balanced(LogisticRegression(), how).fit(x, y).predict_proba(x)[:, 1]
+    assert p.mean() == pytest.approx(y.mean(), abs=0.02)
+
+
+def test_accuracy_can_prefer_the_model_that_finds_nobody() -> None:
+    y = np.r_[np.ones(10, int), np.zeros(90, int)]
+    useful, useless = np.where(y == 1, 0.6, 0.1), np.full(100, 0.1)
+    useful[10:25] = 0.55
+    rows = {"useful": measure(y, useful, useful >= 0.5, 0.5), "useless": measure(y, useless, useless >= 0.5, 0.5)}
+    best = best_by_measure(rows)
+    assert best["accuracy"] == ["useless"] and best["brier"] == best["sensitivity"] == ["useful"]
+
+
+def test_preparation_learns_only_from_the_people_it_is_fitted_on() -> None:
+    x, _ = _difficult()
+    assert ShortenTails().fit(x).long_ == ["tail", "twin"]
+    assert list(DropRepeats().fit(x).transform(x)) == ["tail", "calm"]
+    pulled = PullInExtremes(0.05).fit(x)
+    assert pulled.transform(x * 100)["tail"].max() == x["tail"].quantile(0.95)
+
+
+@pytest.mark.parametrize("how", ["copies", "blends", "thinned"])
+def test_balancing_evens_the_groups_and_invents_nothing_outside_them(how) -> None:
+    seen = {}
+
+    class Spy(LogisticRegression):
+        def fit(self, x, y):
+            seen.update(x=x, y=y)
+            return super().fit(x, y)
+
+    x, y = _difficult()
+    x = x.fillna(0).to_numpy()
+    Rebalanced(Spy(), how).fit(x, y)
+    assert seen["y"].mean() == 0.5
+    rare = seen["x"][seen["y"] == 1]
+    assert (rare >= x[y == 1].min(axis=0)).all() and (rare <= x[y == 1].max(axis=0)).all()
+
+
+def test_a_tiny_change_is_not_called_better() -> None:
+    assert verdict({"gain": 0.0004, "low": 0.0001, "high": 0.0008}) == "no clear difference"
+    assert verdict({"gain": 0.02, "low": -0.001, "high": 0.04}) == "no clear difference"
+    assert verdict({"gain": 0.02, "low": 0.01, "high": 0.04}) == "better"
+    assert verdict({"gain": -0.02, "low": -0.03, "high": -0.01}) == "worse"
+
+
+def test_the_explorer_finds_the_input_that_matters_and_counts_people_once() -> None:
+    df = _people("spine")
+    df["slip"] = df["pelvic_radius"]
+    df.loc[:39, "pelvic_tilt"] = np.nan
+    explorer = DatasetExplorer("spine", pd.concat([df.assign(**{GROUP: range(len(df))})] * 3))
+    report = explorer.report()
+    first = report["features"][0]
+    assert (report["rows"], report["people"]) == (480, 160)
+    assert first["name"] == "pelvic_incidence" and first["differs"]
+    assert {(o["a"], o["b"]) for o in report["overlapping"]} == {("pelvic_radius", "slip")}
+    assert any("Often missing: Pelvic tilt (25%)" in o for o in explorer.observations(report))
+
+
+def test_a_report_covers_a_model_from_data_to_limits(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("openhealth_ml.train.JOBS", 1)
+    monkeypatch.setattr("openhealth_ml.train.BASELINE", ("logistic_regression",))
+    monkeypatch.setattr("openhealth_ml.train.plan", lambda *_: Plan(["logistic_regression"], 2, {}, ["a note"]))
+    monkeypatch.chdir(tmp_path)
+    df = _people("spine")
+    df.to_csv("spine.csv", index=False)
+    _, manifest = ClinicalTrainer("spine", PARAMS | {"cv": {"outer_folds": 3, "inner_folds": 2}}).train(tmp_path / "spine.csv")
+    assert manifest["evaluation"]["roc_auc"] > 0.9
+    assert next(iter(manifest["evaluation"]["importance"])) == "pelvic_incidence"
+    confusion = manifest["evaluation"]["confusion"]
+    assert sum(confusion.values()) == len(df)
+
+    (tmp_path / "models" / "spine").mkdir(parents=True)
+    (tmp_path / "models" / "spine" / "manifest.json").write_text(json.dumps(manifest | {"version": "abc"}))
+    explorer = DatasetExplorer("spine", df)
+    report = explorer.report()
+    out = tmp_path / "reports" / "spine" / "data"
+    explorer.draw(out)
+    (out / "eda.json").write_text(json.dumps(report | {"observations": explorer.observations(report)}))
+    ModelReport("spine", PARAMS, {"clinical": [], "spine": [{"saw": "a | b", "did": "c", "result": "d"}]}).write()
+    text = (tmp_path / "reports" / "spine" / "README.md").read_text(encoding="utf8")
+    titles = ["Data", "What the data shows", "Decisions", "Model", "Results", "Quality gates", "Limits", "Rebuild"]
+    assert [f"## {i}. {t}" in text for i, t in enumerate(titles, start=1)] == [True] * 8
+    assert "a \\| b" in text
+    for image in ("data/distributions.png", "data/correlation.png", "performance.png", "importance.png"):
+        assert image in text and (tmp_path / "reports" / "spine" / image).stat().st_size > 0
+
+
+def test_the_front_page_lists_what_is_served_and_what_is_not(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from openhealth_ml import report
+
+    scores = {"evaluation": {"sensitivity": 0.9, "specificity": 0.8}}
+    monkeypatch.setattr(report, "on_duty", lambda d: scores if d == "diabetes" else None)
+    missed = [{"name": "min_roc_auc", "passed": False}, {"name": "min_sensitivity", "passed": True}]
+    rows = [SimpleNamespace(disease_id=d, name=d, manifest=scores, gates=missed) for d in ("diabetes", "brain-tumor")]
+    page = report.front_page(f"before\n{report.START}old\n{report.END}\nafter", rows)
+    assert page.startswith("before\n") and page.endswith("\nafter") and "old" not in page
+    assert "| [diabetes](ml/reports/diabetes/README.md) | 90% | 80% | on |" in page
+    assert "off, missed its limit for ROC AUC |" in page
+    assert report.front_page(page, rows) == page

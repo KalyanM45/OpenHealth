@@ -88,6 +88,14 @@ class Label(BaseModel):
     parts: list[Part]
 
 
+class Mention(BaseModel):
+    """What the label of one medicine says about another."""
+
+    medicine: str
+    about: str
+    text: str
+
+
 class Medicine(BaseModel):
     asked: str
     #: Asked for by the name used outside the United States, rather than by a brand.
@@ -95,6 +103,11 @@ class Medicine(BaseModel):
     #: Active ingredients, as RxNorm names them.
     ingredients: list[str]
     label: Label | None
+    #: Names like the one typed, when nothing was found under it.
+    close: list[str] = []
+    #: Several medicines typed at once, that are not sold as one product.
+    several: list[str] = []
+    mentions: list[Mention] = []
 
 
 class PhotoReading(BaseModel):
@@ -127,6 +140,14 @@ class MedicineNames:
         if starts:
             return sorted(starts, key=lambda n: (n not in ALSO, not self.is_generic(n), len(n), n))[:7]
         return [n for n, _, _ in process.extract(text, self._all, scorer=fuzz.ratio, limit=4, score_cutoff=78)]
+
+    def like(self, typed: str) -> list[str]:
+        """Names one could have meant. Nothing when the name itself is on the list."""
+        text = re.sub(r"[^a-z\- ]+", " ", typed.lower()).strip()
+        if text in self._all:
+            return []
+        near = process.extract(text, self._all, scorer=fuzz.ratio, limit=8, score_cutoff=80)
+        return sorted((n for n, _, _ in near), key=lambda n: (not (self.is_generic(n) or n in ALSO), -fuzz.ratio(text, n)))[:3]
 
     def found_in(self, lines: list[str]) -> list[str]:
         """Medicine names in the text of a pack, best first, allowing for a misread letter."""
@@ -161,7 +182,7 @@ class DrugDatabase:
             return self._cache[key][1]
         try:
             # Both services drop the odd connection, so try again before giving up.
-            async with httpx.AsyncClient(timeout=12, transport=httpx.AsyncHTTPTransport(retries=3)) as client:
+            async with httpx.AsyncClient(timeout=8, transport=httpx.AsyncHTTPTransport(retries=2)) as client:
                 response = await client.get(url, params=params)
             data = {} if response.status_code == 404 else response.raise_for_status().json()
         except (httpx.HTTPError, ValueError) as exc:
@@ -171,6 +192,25 @@ class DrugDatabase:
             self._cache.clear()
         self._cache[key] = (time.monotonic(), data)
         return data
+
+
+def _about(label: Label, names: list[str]) -> str:
+    """What a label says from where it first names one of these medicines, up to the end of a sentence."""
+    wanted = re.compile("|".join(rf"\b{re.escape(n)}\b" for n in names), re.IGNORECASE)
+    for part in label.parts:
+        if part.title in ("What it is for", "Side effects"):
+            continue
+        sentences = [s.strip(" •") for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])|\s•\s", part.text)]
+        if (at := next((i for i, s in enumerate(sentences) if wanted.search(s)), None)) is None:
+            continue
+        # The first sentence alone can mislead: "Studies showed no effect" is often followed by "However".
+        said = ""
+        for sentence in sentences[at : at + 4]:
+            if said and len(said) + len(sentence) > 600:
+                break
+            said = f"{said} {sentence}".strip()
+        return said if len(said) <= 700 else said[:700].rsplit(" ", 1)[0] + " …"
+    return ""
 
 
 class PackReader:
@@ -204,12 +244,41 @@ class MedicineService:
         self.reader = reader
 
     async def look_up(self, name: str) -> Medicine:
-        ingredients = await self.ingredients_of(name)
+        asked = [part.strip() for part in re.split(r"\s*(?:,|;|&|\+|/|\band\b|\bwith\b)\s*", name.lower()) if len(part.strip()) > 2]
+        if len(asked) > 1:
+            return await self._together(name, asked[:4])
+        try:
+            ingredients = await self.ingredients_of(name)
+        except LookupFailedError:
+            # A misspelled name is only looked up online because it is not on our own list.
+            if close := self.names.like(name):
+                return Medicine(asked=name, ingredients=[], label=None, close=close)
+            raise
+        if not ingredients:
+            return Medicine(asked=name, ingredients=[], label=None, close=self.names.like(name))
         label = await self.label_for(ingredients) if ingredients else None
         # What someone takes is private, so the name is never logged.
         logger.info("Medicine looked up", extra={"recognised": bool(ingredients), "label": label is not None})
         synonym = any(w in SYNONYMS for w in name.lower().split())
         return Medicine(asked=name, synonym=synonym, ingredients=ingredients, label=label)
+
+    async def _together(self, name: str, asked: list[str]) -> Medicine:
+        """Several medicines: one product when they are sold as one, otherwise what their labels say about each other."""
+        found = await asyncio.gather(*(self.ingredients_of(a) for a in asked))
+        if missing := [a for a, i in zip(asked, found, strict=True) if not i]:
+            return Medicine(asked=missing[0], ingredients=[], label=None, close=self.names.like(missing[0]))
+        ingredients = list(dict.fromkeys(i for each in found for i in each))
+        logger.info("Medicines looked up together", extra={"count": len(ingredients)})
+        if both := await self.label_for(ingredients):
+            return Medicine(asked=name, ingredients=ingredients, label=both)
+        labels = await asyncio.gather(*(self.label_for(i, prescription=True) for i in found))
+        mentions = [
+            Mention(medicine=a, about=b, text=text)
+            for a, label in zip(asked, labels, strict=True)
+            for b, others in zip(asked, found, strict=True)
+            if a != b and label and (text := _about(label, [b, *others]))
+        ]
+        return Medicine(asked=name, ingredients=ingredients, label=None, several=asked, mentions=mentions)
 
     async def read_photo(self, blob: bytes) -> PhotoReading:
         if len(blob) > MAX_PHOTO:
@@ -249,11 +318,15 @@ class MedicineService:
                     return sorted(dict.fromkeys(names))
         return []
 
-    async def label_for(self, ingredients: list[str]) -> Label | None:
-        """The label of a product with exactly these ingredients, in the plainest wording there is."""
+    async def label_for(self, ingredients: list[str], *, prescription: bool = False) -> Label | None:
+        """The label of a product with exactly these ingredients, in the plainest wording there is.
+
+        `prescription` prefers the longer label for doctors, which names more of the medicines that do not go together.
+        """
         every = " AND ".join(f'openfda.substance_name:"{i}"' for i in ingredients)
         options: list[dict] = []
-        for kind in ("HUMAN OTC DRUG", "HUMAN PRESCRIPTION DRUG"):
+        kinds = ["HUMAN OTC DRUG", "HUMAN PRESCRIPTION DRUG"]
+        for kind in reversed(kinds) if prescription else kinds:
             found = await self.database.fetch(OPENFDA, {"search": f'{every} AND openfda.product_type:"{kind}"', "limit": "25"})
             options += found.get("results", [])
             exact = [r for r in options if len(r.get("openfda", {}).get("substance_name", [])) == len(ingredients)]
@@ -268,7 +341,7 @@ class MedicineService:
         info = result.get("openfda", {})
         parts = []
         for title, keys in PARTS:
-            text = " ".join(cls._tidy(t) for k in keys for t in result.get(k, []))
+            text = " • ".join(cls._tidy(t) for k in keys for t in result.get(k, []))
             if text and not any(p.text == text for p in parts):
                 parts.append(Part(title=title, text=text))
         day = result.get("effective_time", "")
@@ -286,6 +359,8 @@ class MedicineService:
         # Printed bullets, which arrive as odd symbols.
         text = re.sub(r"\s*[\u25a0\u25aa\u25cf\u2022\uf0b7\ufffd\ue000-\uf8ff]+\s*", " • ", text)
         text = re.sub(r"\s+", " ", text).strip()
+        # Headings of the printed box that end up in the middle of a sentence.
+        text = re.sub(r"(?<=[a-z.]) Purposes?\b[:\s]*", " • ", text)
         # Drop the printed heading, such as "1 INDICATIONS AND USAGE" or "Warnings".
         text = re.sub(r"^(\d+(\.\d+)?\s+)?[A-Z][A-Z ,&/\-]{8,}(?=\s[A-Z0-9(•])\s*", "", text)
-        return re.sub(r"^(Uses?|Warnings?|Directions|Other information|Purpose)\b[:\s]*", "", text)
+        return re.sub(r"^(Uses?|Warnings?|Directions|Other information|Purposes?)\b[:\s]*", "", text)

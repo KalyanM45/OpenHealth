@@ -15,13 +15,6 @@ class InsightProvider(ABC):
     async def generate(self, spec: DiseaseSpec, prediction: Prediction, patient: PatientContext | None) -> InsightResult: ...
 
 
-class TextWriter(ABC):
-    """Writes plain text from instructions and a prompt. Raises InsightGenerationError when it cannot."""
-
-    @abstractmethod
-    async def write(self, instructions: str, prompt: str) -> str: ...
-
-
 class FallbackInsightProvider(InsightProvider):
     """Tries the primary provider and falls back to the secondary on any failure (chain of responsibility)."""
 

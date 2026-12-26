@@ -162,6 +162,8 @@ class JobStore:
                 scale = min(1.0, max_side / max(frame.shape))
                 if scale < 1:
                     frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                if frame.ndim == 3:
+                    frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
                 (folder / f"{i}.jpg").write_bytes(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
 
         await asyncio.to_thread(run)

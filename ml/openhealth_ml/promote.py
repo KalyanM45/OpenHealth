@@ -18,11 +18,15 @@ from app.core.logging import get_logger
 from openhealth_ml import REPO_ROOT
 from openhealth_ml.cli import PipelineError, run
 from openhealth_ml.datasets import DATASETS
+from openhealth_ml.familiar import describe
+from openhealth_ml.images import COLLECTIONS
+from openhealth_ml.photos import ALBUMS
+from openhealth_ml.signals import SIGNALS
 from openhealth_ml.vision import STACKS
 
 logger = get_logger("ml.promote")
 
-MODELS = [*STACKS, *DATASETS]
+MODELS = [*STACKS, *COLLECTIONS, *ALBUMS, *SIGNALS, *DATASETS]
 REGISTRY = REPO_ROOT / "Artifacts" / "registry"
 
 
@@ -32,18 +36,19 @@ class QualityGates:
     def __init__(self, params: dict) -> None:
         self.params = params
 
-    def check(self, evaluation: dict, champion: dict | None) -> list[dict]:
+    def check(self, evaluation: dict, champion: dict | None, disease_id: str | None = None) -> list[dict]:
         """`min_x` and `max_x` bound metric x. The primary metric may also not fall behind the served version."""
-        stack = "patients_found" in evaluation
+        located = "mean_iou" in evaluation
+        gates = self.params["image_gates"].get(disease_id) or self.params["vision_gates" if located else "gates"]
         checks = []
-        for gate, limit in self.params["vision_gates" if stack else "gates"].items():
+        for gate, limit in gates.items():
             kind, metric = gate.split("_", 1)
             value = evaluation[metric]
             checks.append(
                 {"name": gate, "value": value, "limit": limit, "passed": value >= limit if kind == "min" else value <= limit}
             )
         if champion:
-            primary = "mean_iou" if stack else "roc_auc"
+            primary = "mean_iou" if located else "roc_auc"
             limit = round(champion["evaluation"][primary] - self.params["max_drop_vs_served"], 4)
             checks.append(
                 {"name": f"{primary}_vs_served", "value": evaluation[primary], "limit": limit, "passed": evaluation[primary] >= limit}
@@ -70,7 +75,7 @@ class ReleaseManager:
         if pointer and pointer["version"] != version:
             champion = json.loads((self.registry / disease_id / pointer["version"] / "manifest.json").read_text())
 
-        manifest["gates"] = self.gates.check(manifest["evaluation"], champion)
+        manifest["gates"] = self.gates.check(manifest["evaluation"], champion, disease_id)
         failed = [g for g in manifest["gates"] if not g["passed"]]
         for g in failed:
             logger.warning("%s %s rejected: %s is %s, limit %s", disease_id, version, g["name"], g["value"], g["limit"])
@@ -82,6 +87,7 @@ class ReleaseManager:
             shutil.copytree(model_dir, target)
         # Same version means same model, but its notes and gates may have been updated since.
         (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        describe(disease_id, target)
         if pointer is None or pointer["version"] != version:
             self._point_to(disease_id, version, pointer["version"] if pointer else None)
         logger.info("%s %s is now serving", disease_id, version)
