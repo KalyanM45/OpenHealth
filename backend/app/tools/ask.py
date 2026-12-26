@@ -6,7 +6,7 @@ The question is matched here, without a language model. app/services/chat.py bui
 import math
 import re
 from collections import Counter, defaultdict
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 from pydantic import BaseModel
 
@@ -66,6 +66,7 @@ EMERGENCIES = [
 SELF_HARM = re.compile(r"kill (myself|me)|suicid|end my life|want to die|hurt(ing)? myself|self.?harm|no reason to live")
 
 
+@lru_cache(maxsize=100_000)
 def normalise(word: str) -> str:
     """British to American spelling, and plural to singular, so both match the same page."""
     for old, new in (
