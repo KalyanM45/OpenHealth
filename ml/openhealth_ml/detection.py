@@ -50,18 +50,34 @@ class DetectorPipeline(ABC):
     def write_samples(self) -> None:
         """Held-out inputs that ship with the model so anyone can try it."""
 
+    def unfinished(self, last: Path) -> bool:
+        """Whether a training with the same data and settings was interrupted, so it can go on from its last round."""
+        if not last.exists() or last.stat().st_mtime < (self.data_dir / "data.yaml").stat().st_mtime:
+            return False
+        import torch
+
+        saved = torch.load(last, map_location="cpu", weights_only=False)  # our own file; a finished one says round -1
+        used, v = saved["train_args"], self.settings
+        same = all(used[a] == v[b] for a, b in (("imgsz", "image_size"), ("batch", "batch"), ("epochs", "epochs")))
+        return saved["epoch"] >= 0 and same
+
     def train(self) -> None:
         from ultralytics import YOLO, settings
 
         settings.update({"sync": False, "mlflow": False})  # no usage reporting; we log to MLflow ourselves
         v = self.settings
         runs = (DATA / "runs").resolve()
-        YOLO(v["base_model"]).train(
-            data=str(self.data_dir / "data.yaml"),
-            epochs=v["epochs"], patience=v["patience"], imgsz=v["image_size"], batch=v["batch"], seed=self.params["seed"],
-            workers=2, project=str(runs), name=self.disease_id, exist_ok=True, plots=False, verbose=False,
-            close_mosaic=10, **self.augment,
-        )  # fmt: skip
+        last = runs / self.disease_id / "weights" / "last.pt"
+        if self.unfinished(last):
+            YOLO(last).train(resume=True, workers=0)
+        else:
+            YOLO(v["base_model"]).train(
+                data=str(self.data_dir / "data.yaml"),
+                epochs=v["epochs"], patience=v["patience"], imgsz=v["image_size"], batch=v["batch"], seed=self.params["seed"],
+                # Pictures are loaded in this process. On Windows every loading helper is a full copy of it, and there were six.
+                workers=0, project=str(runs), name=self.disease_id, exist_ok=True, plots=False, verbose=False,
+                close_mosaic=10, **self.augment,
+            )  # fmt: skip
         # Ultralytics leaves caches among the labels, which would make DVC think that the data changed.
         for cache in (self.data_dir / "labels").glob("*.cache"):
             cache.unlink()

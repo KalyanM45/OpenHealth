@@ -48,42 +48,53 @@ passes the gates in `ml/params.yaml`. "Ill, found" means the finding was marked 
 
 <!-- results: written by openhealth_ml.report index -->
 
-26 conditions have a working model. 6 more were trained and stay off.
+33 conditions have a working model. 10 more were trained and stay off.
 
 | Condition | Ill, found | Healthy, cleared | In the app |
 |---|---|---|---|
 | [Brain tumour](ml/reports/brain-tumor/README.md) | 89% | 98% | on |
+| [Multiple sclerosis](ml/reports/multiple-sclerosis/README.md) | 67% | 99% | on |
 | [Stroke risk](ml/reports/stroke-risk/README.md) | 92% | 52% | on |
 | [Seizure in a brain recording](ml/reports/epilepsy/README.md) | 97% | 100% | on |
 | [Parkinson's disease](ml/reports/parkinsons/README.md) | 88% | 52% | on |
 | [Diabetic eye disease](ml/reports/retina/README.md) | 99% | 99% | on |
 | [Sore throat](ml/reports/sore-throat/README.md) | 100% | 93% | on |
+| [Thyroid nodule](ml/reports/thyroid-nodule/README.md) | 94% | 81% | on |
 | [Underactive thyroid](ml/reports/thyroid-function/README.md) | 98% | over 99% | on |
+| [COVID-19 changes](ml/reports/covid-ct/README.md) | 65% | 98% | on |
 | [Tuberculosis](ml/reports/tuberculosis/README.md) | 90% | 95% | on |
 | [Coronary heart disease](ml/reports/heart-disease/README.md) | 89% | 65% | on |
 | [Heart rhythm](ml/reports/arrhythmia/README.md) | 86% | 98% | on |
 | [Breast cancer cells](ml/reports/breast-cancer/README.md) | 95% | 99% | on |
 | [Hepatitis C](ml/reports/hepatitis-c/README.md) | 91% | 99% | on |
 | [Diabetes](ml/reports/diabetes/README.md) | 89% | 56% | on |
+| [Kidney stone, cyst or tumour](ml/reports/kidney-stone/README.md) | 99% | 98% | on |
 | [Chronic kidney disease](ml/reports/kidney-disease/README.md) | 99% | 99% | on |
 | [Spine conditions](ml/reports/spine/README.md) | 90% | 76% | on |
 | [Bowel polyp](ml/reports/bowel-polyp/README.md) | 92% | 97% | on |
 | [Appendicitis in children](ml/reports/appendicitis/README.md) | 89% | 44% | on |
+| [Polycystic ovaries](ml/reports/pcos/README.md) | 90% | 62% | on |
 | [Baby's heartbeat before birth](ml/reports/fetal-health/README.md) | 91% | 85% | on |
 | [Pregnancy risk](ml/reports/maternal-risk/README.md) | 86% | 83% | on |
 | [Cervical smear](ml/reports/cervical/README.md) | 99% | 99% | on |
 | [Malaria](ml/reports/malaria/README.md) | 97% | 96% | on |
+| [Leukaemia](ml/reports/leukaemia/README.md) | 99% | 81% | on |
 | [Sickle cell](ml/reports/sickle-cell/README.md) | 93% | 93% | on |
+| [Sepsis in intensive care](ml/reports/sepsis/README.md) | 90% | 35% | on |
 | [Skin cancer](ml/reports/skin/README.md) | 93% | 80% | on |
 | [Knee arthritis](ml/reports/knee-arthritis/README.md) | 93% | 84% | on |
 | [Diabetic foot ulcer](ml/reports/foot-ulcer/README.md) | 100% | 98% | on |
 | [Nail disease](ml/reports/nails/README.md) | over 99% | 96% | on |
+| [Brain bleed](ml/reports/brain-bleed/README.md) | 16% | over 99% | off, missed its limit for patients found, sensitivity |
 | [Anaemia](ml/reports/anaemia/README.md) | 50% | 78% | off, missed its limit for ROC AUC, sensitivity, brier skill |
 | [Ear infection](ml/reports/ear-infection/README.md) | 84% | 82% | off, missed its limit for sensitivity |
+| [Teeth](ml/reports/dental/README.md) | 47% | 80% | off, missed its limit for sensitivity |
 | [Pneumonia](ml/reports/pneumonia/README.md) | over 99% | 61% | off, missed its limit for specificity |
 | [Breast lump](ml/reports/breast-lump/README.md) | 76% | 96% | off, missed its limit for malignant caught |
+| [Liver tumour](ml/reports/liver-tumour/README.md) | 75% | over 99% | off, missed its limit for patients found |
 | [Liver disease](ml/reports/liver-disease/README.md) | 92% | 20% | off, missed its limit for specificity |
 | [Mpox](ml/reports/mpox/README.md) | 100% | 23% | off, missed its limit for specificity |
+| [Broken bone](ml/reports/fracture/README.md) | 31% | 95% | off, missed its limit for sensitivity |
 
 <!-- end of results -->
 

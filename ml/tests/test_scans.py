@@ -19,7 +19,8 @@ def png(values: np.ndarray) -> bytes:
 def test_only_people_with_outlines_are_used_and_only_the_tumour_counts() -> None:
     source = replace(STACKS["kidney-tumour"], most=5, least=4, clear=frozenset({"00000"}))
     kidney, tumour = np.zeros((8, 8)), np.zeros((8, 8))
-    kidney[2:4, 2:4] = 127
+    kidney[4:8, 2:6] = 254  # alone in its slice, a kidney is as bright as a tumour is next to one
+    tumour[4:8, 2:6] = 127
     tumour[2:4, 2:4] = 254
     memory = io.BytesIO()
     with zipfile.ZipFile(memory, "w") as archive:

@@ -1,0 +1,6 @@
+{
+  "sensitivity": 0.3085,
+  "specificity": 0.9468,
+  "mean_iou": 0.5463,
+  "false_boxes_per_image": 0.1206
+}

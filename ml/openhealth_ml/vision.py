@@ -16,7 +16,7 @@ import re
 import shutil
 import struct
 import zipfile
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -86,6 +86,32 @@ class StackDataset:
         return {p: Scan(any("mask" in f for f in files.values()), partial(read, files)) for p, files in slices.items()}
 
 
+def tumour_slices(outlines: list[np.ndarray], bright: int) -> list[bool]:
+    """Whether the brightest value of each outline, in scan order, is the tumour.
+
+    Where both show, the tumour is bright and the organ is grey. Where only one shows, it is bright, whichever it is.
+    So slices with both settle their neighbours: a shape is what it lies over in the slice next to it.
+    """
+    organ: list[np.ndarray | None] = [None] * len(outlines)
+    tumour: list[np.ndarray | None] = [None] * len(outlines)
+    todo: deque[int] = deque()
+    for i, o in enumerate(outlines):
+        if (grey := (o > 0) & (o < bright)).any():
+            organ[i], tumour[i] = grey, o == bright
+            todo.append(i)
+    while todo:
+        i = todo.popleft()
+        for j in (i - 1, i + 1):
+            if not 0 <= j < len(outlines) or tumour[j] is not None or not (shape := outlines[j] == bright).any():
+                continue
+            on_tumour, on_organ = (shape & tumour[i]).sum(), (shape & organ[i]).sum()
+            if on_tumour or on_organ:
+                nothing = np.zeros_like(shape)
+                tumour[j], organ[j] = (shape, nothing) if on_tumour > on_organ else (nothing, shape)
+                todo.append(j)
+    return [t is not None and bool(t.any()) for t in tumour]
+
+
 @dataclass(frozen=True)
 class SliceDataset(StackDataset):
     """Slices that all have an outline picture, in which each kind of tissue has its own number."""
@@ -97,6 +123,7 @@ class SliceDataset(StackDataset):
     clear: frozenset[str] = frozenset()  # people known to have nothing. Others without an outline above `least` are left out
     slivers: bool = False  # whether the outlines have false thin lines
     lying: bool = False  # whether the slices lie on their side
+    stretched: bool = False  # whether each outline was brightened on its own, so an organ alone looks like a tumour alone
 
     def scans(self, archive: zipfile.ZipFile, seed: int) -> dict[str, Scan]:
         slices: dict[str, dict[int, str]] = defaultdict(dict)
@@ -110,7 +137,11 @@ class SliceDataset(StackDataset):
             values = np.asarray(Image.open(io.BytesIO(archive.read(name))).convert("L"))
             return values.T if self.lying else values
 
+        organ_only: set[str] = set()
+
         def outline(name: str) -> np.ndarray:
+            if name in organ_only:
+                return np.zeros_like(picture(name))
             found = (picture(name.replace(*self.outline)) == self.label).astype(np.uint8) * 255
             # Outlines saved as JPG have false slivers, one or two pixels wide, where two tissues meet.
             return cv2.morphologyEx(found, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) if self.slivers else found
@@ -123,6 +154,9 @@ class SliceDataset(StackDataset):
         found = {}
         for patient, by_number in slices.items():
             names = [by_number[k] for k in sorted(by_number)]
+            if self.stretched:
+                tumour = tumour_slices([picture(n.replace(*self.outline))[::2, ::2] for n in names], self.label)
+                organ_only |= {n for n, is_tumour in zip(names, tumour, strict=True) if not is_tumour}
             names = [names[i] for i in np.linspace(0, len(names) - 1, min(self.most, len(names))).round().astype(int)]
             ill = patient not in self.clear and any(boxes_from_mask(outline(n), self.least) for n in names)
             if ill or patient in self.clear:
@@ -275,6 +309,7 @@ STACKS = {
         ),
         outline=("/imaging/", "/segmentation/"),
         label=254,
+        stretched=True,
         most=70,
     ),
 }

@@ -38,6 +38,7 @@ APPROACHES = {
 Key = tuple[str, str, int]  # approach, algorithm, number; number 0 has standard settings
 REPEATED = 0.9
 FEW, SOME = 50, 150  # people in the smaller group
+MANY = 5000  # rows; above this a support vector machine takes minutes per setting, because its work grows with the square of them
 
 
 @dataclass(frozen=True)
@@ -166,7 +167,11 @@ def plan(profile: Profile, disease_id: str) -> Plan:
         notes.append(f"Only {profile.smaller_group} people in the smaller group: simple models and a very small search.")
     else:
         algorithms, trials = list(ALGORITHMS), 10 if profile.smaller_group < SOME else 16
-        notes.append(f"{profile.smaller_group} people in the smaller group: every algorithm, {trials} settings each.")
+        if profile.rows > MANY:
+            algorithms.remove("support_vector_machine")
+            notes.append(f"{profile.rows:,} rows are too many for a support vector machine to be tried in reasonable time.")
+        which = "every algorithm" if len(algorithms) == len(ALGORITHMS) else f"{len(algorithms)} algorithms"
+        notes.append(f"{profile.smaller_group} people in the smaller group: {which}, {trials} settings each.")
     return Plan(algorithms, trials, steps, notes, approaches)
 
 

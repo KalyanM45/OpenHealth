@@ -176,6 +176,7 @@ class Fractures(Collection):
         "Hairline breaks are often missed. If it hurts and looks wrong, a clear result here means nothing.",
         "It has not seen the skull, the spine or the ribs.",
     )
+    copy_bits = 20  # X-rays share a black background. At 30, 316 different ones counted as copies and 221 breaks were dropped
     augment: ClassVar[dict[str, float]] = {
         "hsv_h": 0.0, "hsv_s": 0.0, "hsv_v": 0.4, "degrees": 15, "translate": 0.1, "scale": 0.4, "fliplr": 0.5, "flipud": 0.5,
         "mosaic": 0.5,

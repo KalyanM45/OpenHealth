@@ -1,9 +1,12 @@
 import json
+import os
 import pickle
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 import yaml
 from app.detectors.derived import DERIVED, DerivedFeatures
 from app.detectors.preparation import Balanced, DropRepeats, PullInExtremes, ShortenTails
@@ -19,13 +22,13 @@ from openhealth_ml.explore import DatasetExplorer
 from openhealth_ml.images import NORMAL, false_alarms, near_copies, score_image, share_interval, split_groups
 from openhealth_ml.images import summarise as summarise_images
 from openhealth_ml.measures import best_by_measure, measure
-from openhealth_ml.playbook import ALGORITHMS, APPROACHES, Plan, candidates, describe, look_at, plan
+from openhealth_ml.playbook import ALGORITHMS, APPROACHES, Plan, Profile, candidates, describe, look_at, plan
 from openhealth_ml.promote import QualityGates, ReleaseManager
 from openhealth_ml.report import ModelReport
 from openhealth_ml.topics import Rebalanced, verdict
 from openhealth_ml.tracking import version_of
 from openhealth_ml.train import ClinicalTrainer, folds, pick_threshold, reference_profile, sex_gap, simplest_good
-from openhealth_ml.vision import score, split_patients, summarise
+from openhealth_ml.vision import ScanPipeline, score, split_patients, summarise, tumour_slices
 
 PARAMS = yaml.safe_load((REPO_ROOT / "ml" / "params.yaml").read_text())
 GOOD = {"roc_auc": 0.9, "sensitivity": 0.9, "specificity": 0.7, "brier_skill": 0.4}
@@ -394,3 +397,44 @@ def test_the_front_page_lists_what_is_served_and_what_is_not(monkeypatch) -> Non
     assert "| [diabetes](ml/reports/diabetes/README.md) | 90% | 80% | on |" in page
     assert "off, missed its limit for ROC AUC |" in page
     assert report.front_page(page, rows) == page
+
+
+def test_support_vector_machines_are_left_out_only_for_large_datasets():
+    small = Profile(5000, 5000, 1000, 0.2, {}, {}, {}, [])
+    assert "support_vector_machine" in plan(small, "sepsis").algorithms
+    large = plan(replace(small, people=5001, rows=5001), "sepsis")
+    assert set(ALGORITHMS) - set(large.algorithms) == {"support_vector_machine"}
+
+
+def test_only_an_interrupted_training_with_the_same_data_and_settings_goes_on(tmp_path):
+    settings = {"image_size": 416, "batch": 12, "epochs": 60}
+    pipeline = ScanPipeline.__new__(ScanPipeline)
+    pipeline.settings, pipeline.data_dir = settings, tmp_path
+    last = tmp_path / "last.pt"
+    (tmp_path / "data.yaml").write_text("")
+    assert not pipeline.unfinished(last)
+
+    def saved(epoch: int, size: int = 416) -> bool:
+        torch.save({"epoch": epoch, "train_args": {"imgsz": size, "batch": 12, "epochs": 60}}, last)
+        return pipeline.unfinished(last)
+
+    assert saved(7)
+    assert not saved(-1)
+    assert not saved(7, size=512)
+    saved(7)
+    os.utime(last, (0, 0))  # older than the data
+    assert not pipeline.unfinished(last)
+
+
+def test_an_organ_alone_is_not_taken_for_a_tumour():
+    """Each outline is as bright as can be, so a kidney alone has the value that a tumour has next to a kidney."""
+
+    def outline(organ: bool, tumour: bool) -> np.ndarray:
+        o = np.zeros((20, 20), np.uint8)
+        o[2:10, 2:10] = 127 * organ
+        o[8:16, 8:16] = np.where(tumour, 254, o[8:16, 8:16])
+        return o if tumour else o * 2
+
+    order = [(0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (0, 1), (0, 1), (0, 0), (1, 0)]
+    found = tumour_slices([outline(*o) for o in order], 254)
+    assert found == [False, False, False, True, True, True, True, False, False]

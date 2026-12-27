@@ -42,7 +42,7 @@ vision_for:
 images:
   bowel-polyp: {base_model: yolo11s.pt, image_size: 320, batch: 16, epochs: 80, patience: 20}
   dental: {base_model: yolo11s.pt, image_size: 768, batch: 5, epochs: 90, patience: 25}
-  fracture: {base_model: yolo11s.pt, image_size: 512, batch: 10, epochs: 45, patience: 12}
+  fracture: {base_model: yolo11s.pt, image_size: 640, batch: 8, epochs: 100, patience: 20}
   breast-lump: {base_model: yolo11s.pt, image_size: 416, batch: 12, epochs: 80, patience: 20}
 
 # How long to search. On the knee X-rays all four approaches ended within 0.006 ROC AUC of each other, so later models try two.
